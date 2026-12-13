@@ -1,266 +1,312 @@
 # Use-case-centered refactor plan
 
-Status: proposed implementation plan. This branch adds documentation only.
+Status: revised proposal. This branch contains the plan, not the application refactor.
+
+The Markdown file is the source of truth. The adjacent `use-case-refactor.html` contains the same plan, with navigation, readable code blocks, and print styles. Open it directly in a browser. Regenerate it with `uv run --script docs/plans/render-use-case-refactor.py` after editing this file.
 
 ## Contents
 
-- [Recommended design](#1-recommended-design)
-- [Current behavior and compatibility](#2-what-exists-today)
-- [Structure and dependency rules](#3-target-structure-and-dependency-rules)
-- [Shared server use cases](#4-shared-server-use-cases)
-- [Cosmetic server example](#5-concrete-server-slice-cosmetic)
-- [Remote functions](#6-remote-functions-as-controllers)
-- [Client architecture and examples](#7-shared-client-use-cases-with-mode-specific-state)
-- [Storage constraints](#8-storage-and-concurrency-with-the-existing-schema)
-- [New and custom modes](#9-adding-custom-behavior-and-entirely-new-modes)
-- [Other application features](#10-apply-the-same-pattern-to-the-rest-of-the-application)
-- [Migration sequence](#11-migration-sequence)
-- [Verification](#12-test-strategy-and-examples)
-- [Completion criteria](#13-completion-criteria)
+- [1. Architectural decision](#1-architectural-decision)
+- [2. Compatibility and allowed improvements](#2-compatibility-and-allowed-improvements)
+- [3. Target structure](#3-target-structure)
+- [4. Small interfaces and common code](#4-small-interfaces-and-common-code)
+- [5. Submit a guess: complete server example](#5-submit-a-guess-complete-server-example)
+- [6. Load a game and get yesterday: independent services](#6-load-a-game-and-get-yesterday-independent-services)
+- [7. Client use cases and presentation](#7-client-use-cases-and-presentation)
+- [8. Loading, errors, and interaction improvements](#8-loading-errors-and-interaction-improvements)
+- [9. Storage and new game modes](#9-storage-and-new-game-modes)
+- [10. Other application features](#10-other-application-features)
+- [11. Migration sequence](#11-migration-sequence)
+- [12. Verification and test examples](#12-verification-and-test-examples)
+- [13. Completion criteria](#13-completion-criteria)
 
-## 1. Recommended design
+## 1. Architectural decision
 
-Organize the application by feature and use case. Within each use case, separate the framework controller, business service, and storage ports. Compose those services with ordinary constructor or function injection.
+Use one endpoint per operation with a consistent input/output contract, backed by a focused service with an `execute` method. Uniform operations such as getting yesterday's answer accept a validated game-mode argument and resolve a configured service from a use-case-specific registry. Operations with materially different results or workflows keep mode-specific endpoints.
 
-For games, share the daily-answer lifecycle, submission orchestration, browser progress lifecycle, statistics, and presentation shell. Give each mode its own answer-selection rules, feedback, clues, public data projection, progress extensions, and components.
+The service owns the business flow and declares the small dependency interfaces that it consumes. The controller handles SvelteKit details and validated lookup. The repository implements storage operations.
 
-Keep the six page routes explicit. Export statically declared remote functions for each mode. A new mode should be able to reuse the daily guessing workflow, replace part of it, or implement a different workflow without adding flags to every existing mode.
+For example, submitting a Cosmetic guess has this path:
 
-The key distinction is between a consistent structure and identical implementations. A map-image game and an attribute game can follow the same dependency rules without sharing their clue model.
+```text
+submit-guess/cosmetic.remote.ts
+  -> SubmitGuessService.execute(input)
+       -> repo.findDaily / repo.saveDaily / repo.incrementWins
+       -> Cosmetic selection and comparison functions
+       -> metrics.recordGuess
+```
 
-### Constraints
+Loading Cosmetic data is a different use case with a different service and dependency object. It cannot increment wins because its repository interface does not expose that operation.
 
-- Preserve all existing page URLs, including `/`, `/patch-notes`, `/admin`, `/admin/login`, `/admin/logs`, `/admin/notification`, and `/game-modes/{weapon,weapon-2,map,cosmetic,unusual,warpaint}`.
-- Preserve the rendered UI, text, images, keyboard interactions, loading and error behavior, animations, settings, sharing, and navigation order.
-- Preserve existing answers, community counters, metrics, notifications, authentication, local progress, streaks, and statistics.
-- Keep `prisma/schema.prisma` and the migration history unchanged. No new tables, columns, constraints, or data cleanup are required by this refactor.
-- Prefer SvelteKit remote functions for interactive reads and mutations. Keep page loads, actions, and hooks where they own route-specific framework behavior.
-- Use `pnpm`. The repository declares `pnpm@12.10.1` and Node 24.
+### What changes from the first proposal
 
-### Avoid these abstractions
+- Remove `createCosmeticApplication` and all equivalent per-mode application objects.
+- Do not replace them with a renamed `CosmeticService` that exposes `load`, `guess`, and `yesterday` methods.
+- Give each operation its own controller, service, and composition module.
+- Use one `getYesterdayAnswer(mode)` query for all six modes, backed by a server-only registry of configured services. Keep the registry local to this use case.
+- Put interfaces beside the consuming service. A repository can structurally satisfy several small interfaces, like Go's implicit interface implementation.
+- Reuse a service implementation across compatible modes. Instantiate it with the dependencies for one concrete use case.
+- Share ordinary helpers when several use cases genuinely need the same rule. Internal helpers do not need endpoints.
+- Preserve the established visual design and game rules. Improve loading, error recovery, and interactions where there is a clear benefit.
 
-- A `BaseGameService` subclass hierarchy with hooks for every conceivable game.
-- One runtime `GameService` switch over all six modes.
-- A generic Prisma repository that indexes delegates with a mode string or uses `any` to make incompatible tables fit.
-- A global DI container or service locator called from business services.
-- One Svelte component that knows every mode's clue fields.
-- A shared registry that imports server implementations into browser code.
+### Choose the endpoint around the contract
 
-## 2. What exists today
+Here, an endpoint means a remote query or command export. SvelteKit owns its generated HTTP URL.
 
-These findings determine the migration order and compatibility requirements.
+| Concrete use case                   | Endpoint                             | Service type                                    | Needed storage operations                |
+| ----------------------------------- | ------------------------------------ | ----------------------------------------------- | ---------------------------------------- |
+| Submit Cosmetic guess               | `submitCosmeticGuess` command        | `SubmitGuessService`                            | Read/select daily answer, increment wins |
+| Load Cosmetic game                  | `getCosmeticGame` query              | `LoadCosmeticGameService`                       | Read/select daily answer                 |
+| Get yesterday's answer for any mode | `getYesterdayAnswer(mode)` query     | `GetYesterdayService`, selected from a registry | Read/select yesterday's answer           |
+| Submit Unusual guess                | `submitUnusualGuess` command         | The same `SubmitGuessService` type              | Unusual repository methods               |
+| List admin logs                     | `listAdminLogs` query                | `ListAdminLogsService`                          | Read a page of logs                      |
+| Update notification                 | `updateNotification` command or form | `UpdateNotificationService`                     | Read notification, save update           |
 
-| Area                  | Current implementation                                                                                           | Refactor consequence                                                                          |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Server game logic     | Five services in `src/lib/server/services/`; Warpaint under `src/lib/features/gamemodes/warpaint/server/`        | Move to feature-owned use cases and mode implementations                                      |
-| Dependency injection  | Services accept repositories, but import catalogs, time, randomness, logging, and singleton instances themselves | Inject every external dependency; construct production instances separately                   |
-| HTTP controllers      | Repeated current-game, catalog, guess, and yesterday endpoints                                                   | Replace browser API calls with typed remote queries and commands                              |
-| Client game lifecycle | `useGameEngine.ts` handles Weapon, Unusual, and Warpaint; Map, Cosmetic, and Weapon 2 duplicate it in pages      | Extract one progress service with typed mode-specific progress adapters                       |
-| Shared game UI        | `GameShell.svelte` assumes guesses have a string `name`; Map has `name.value`                                    | Give the shell a presentation model or snippets instead of a guess-shape constraint           |
-| Daily answers         | Lazy selection, including selection for a missing yesterday row                                                  | Preserve lazy selection and historical lookup behavior                                        |
-| Daily uniqueness      | Only `DailyWarpaint.selectedAt` is unique                                                                        | Preserve explicit per-table repositories; do not generalize Warpaint's upsert to other tables |
-| Metrics               | Static `MetricsService` imports Prisma directly and catches recording failures                                   | Extract business aggregation and repository writes; keep recording best-effort                |
-| Notifications         | Existing function-based use cases already accept repository dependencies                                         | Reuse this approach and move those use cases into their feature                               |
-| Admin                 | Repeated authentication checks; log pagination lives in an endpoint                                              | Extract reusable auth controllers and feature-owned log use cases                             |
-| Tests                 | Browser tests intercept `/api/v1` URLs                                                                           | Migrate test seams alongside transport changes                                                |
+The first and fourth rows reuse one implementation, with separate typed instances. Yesterday has one query because every mode returns a string. Its registry contains only yesterday services, never an object exposing all operations for a mode. Internal helpers do not need endpoints.
 
-The project is already on `@sveltejs/kit` 3.0.1. `vite.config.ts` enables remote functions and async Svelte compilation. No framework upgrade belongs in this work. The remote-function examples below use the installed `$app/server` `query` and `command` APIs and their Standard Schema validation overloads.
+| Operation                  | Endpoint decision                                    | Reason                                                                     |
+| -------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| Yesterday's answer         | One query with a mode argument                       | Same operation and string result across all modes                          |
+| Community win count        | One query with a mode argument if exposed separately | Same numeric result; do not add a request if load data already supplies it |
+| Picker options             | One query if all options use an agreed common DTO    | Straightforward once value/image fields have the same meaning              |
+| Current game data          | Keep mode-specific queries initially                 | Different clue payloads and initialization requirements                    |
+| Submit guess               | Keep mode-specific commands initially                | Precise feedback types and some workflow differences                       |
+| A new mode's unique action | Its own endpoint and service                         | No need to force it into an unrelated common contract                      |
 
-### Mode-by-mode compatibility inventory
+A mode-discriminated result union can support a common submit endpoint later. It also makes callers narrow the result and can require more type machinery. Adopt it only if it makes the actual callers simpler. Sharing the service implementation does not require sharing the endpoint.
 
-| Mode     | Server-specific behavior                                                                                                                                                                          | Browser-specific behavior                                                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Weapon   | Exact-name guess lookup; release-year extraction with 2007 fallback; class aliases; order-sensitive equality and partial overlap for arrays; ammo comparison; current win count in guess response | Comparison grid; 3,500 ms victory delay; weapon-only emoji grid in sharing                                                                         |
-| Weapon 2 | Answer pool contains weapons with more than one attribute; mask the answer name in attribute text; initial clue is attribute index 1; returned clues use the existing `slice(1, tries + 2)` rule  | Separate stored clues and revealed answer; 500 ms victory delay; all-weapon picker remains broader than the answer pool                            |
-| Map      | Case-insensitive guess lookup; game-mode and year comparisons; stored crop origin from x 0..1920 and y 0..1080                                                                                    | Nested `name.value` feedback; expanding image reveal; stored answer label; 2,000 ms victory delay                                                  |
-| Cosmetic | Stored rotation is 0, 90, 180, or 270; resolve image and class from current catalog with stored-value fallback; class clue at attempt 9                                                           | Rotating/obscured icon; separate stored `usedBy`; 500 ms victory delay                                                                             |
-| Unusual  | Rotation and catalog fallback like Cosmetic; series clue at attempt 9                                                                                                                             | Separate stored series; 1,000 ms victory delay; current load failures reach the route error page                                                   |
-| Warpaint | Unique-date upsert; crop fallback; collection and grade feedback; stable date-and-answer-seeded shortlist at attempt 4; collection and elimination at attempt 5                                   | Larger crop at 1, canvas at 2, full image at 3; shortlist replaces input; inline retry message; 2,000 ms victory delay or zero with reduced motion |
+### Registry and strategy, without a framework
 
-Use the current services and components as executable specifications. Preserve array ordering, hint thresholds, date serialization, catalog resolution, image paths, and share text while extracting them.
+A registry is a lookup table. Dependency injection supplies each service's repository and rule functions. Selecting interchangeable behavior at runtime is the strategy pattern; selecting a storage adapter alone is also reasonably described as repository selection. The useful design is the small contract, not the pattern name.
 
-Weapon's initial GET currently reads only the community counter and returns zero when no daily row exists. Its load use case should retain that behavior rather than selecting today's answer just because the other modes do so during loading. Map's coordinate generator currently uses `Math.random`, while answer selection uses `crypto.randomInt`; inject both sources where needed and preserve their bounds.
+Register fully constructed, stateless services rather than rebuilding them in the controller. Yesterday's missing-row behavior also needs mode-specific selection and logging dependencies, so registering only a repository would leave construction or business logic in the controller. Keep those rules in services and pure server-side helpers, not in repositories.
 
-### Browser storage is a public compatibility contract
+Use a finite validated mode union and an explicit object literal. Do not accept arbitrary import paths, table names, or registry keys. Services never look themselves up from a global container. Request-specific identity or cookies remain per-request inputs, not mutable fields on registered instances.
 
-All modes persist `<prefix>_guesses`, `<prefix>_last_event`, `<prefix>_streak`, and `<prefix>_stats`.
+### Keep the design small
 
-| Page mode  | Storage prefix | Additional keys                              |
-| ---------- | -------------- | -------------------------------------------- |
-| `weapon`   | `weapon`       | None                                         |
-| `weapon-2` | `weapon_2`     | `weapon_2_clues`, `weapon_2_correct_weapon`  |
-| `map`      | `map`          | `map_todays_map_name`                        |
-| `cosmetic` | `cosmetic`     | `cosmetic_used_by`                           |
-| `unusual`  | `unusual`      | `unusual_series`                             |
-| `warpaint` | `warpaint`     | Clues are embedded in stored guess responses |
+Use plain TypeScript classes or functions and object-literal dependencies. The examples use classes with one public `execute` method because that makes the use-case boundary explicit. No DI container, service locator, base-class hierarchy, plugin framework, event bus, or generic Prisma delegate router is needed.
 
-Weapon 2 stores `{ name, correct }` guesses, without `guessedAt`. Its separate last-event record supplies the date. Do not require every stored guess to have the wire-response shape.
+A few repeated lines of wiring are acceptable. A generic framework that needs more explanation than the use cases it replaces is not.
 
-Keep these keys and serialized values during this refactor. A storage adapter can expose a better in-memory model without rewriting the user's data into a new format. Keep the homepage's solved status and settings' clear-statistics actions connected to the same keys.
+## 2. Compatibility and allowed improvements
 
-## 3. Target structure and dependency rules
+### Keep these contracts
 
-Use feature folders first, then use-case folders. Put reusable mode rules beside the mode. Put repositories next to the feature that owns their storage rather than creating a new global repository directory.
+- Page URLs stay the same: `/`, `/patch-notes`, `/admin`, `/admin/login`, `/admin/logs`, `/admin/notification`, and `/game-modes/{weapon,weapon-2,map,cosmetic,unusual,warpaint}`.
+- Keep the visual identity, page layout, mode content, images, comparison grids, hints, completed views, dialogs, settings, and navigation destinations.
+- Preserve answer pools, comparisons, clue thresholds, daily selection, existing answers, community counters, metrics meaning, notification rules, and admin authorization.
+- Preserve existing browser progress, streaks, statistics, settings, and storage keys. Do not require players to start over.
+- Keep `prisma/schema.prisma`, its generator output path, and migration history unchanged. No schema migration or data cleanup is part of this refactor.
+- Server URLs and DTOs can change. Retained legacy endpoints are temporary adapters, not permanent additional implementations.
+
+### Improvements are part of the refactor
+
+Loading, errors, and interactions may change when they improve the experience. They do not need to reproduce today's inconsistencies.
+
+Examples include section-level loading, inline retry, retaining a failed guess in the input, blocking double submission, accessible feedback, consistent reduced-motion behavior, and saving an accepted win before its animation finishes. Section 8 makes these changes concrete.
+
+Record each change with its old behavior, intended benefit, and acceptance test. This is a short implementation checklist, not a separate approval process. Do not use a UX change to alter hint thresholds, scoring, answer selection, or established streak rules.
+
+### Findings from this repository
+
+The project already uses `@sveltejs/kit` 3.0.1. `vite.config.ts` enables remote functions and async Svelte compilation. Use the installed `$app/server` `query` and `command` APIs. There is no framework upgrade in this plan. Use the declared pnpm 12.10.1 and Node 24 tooling.
+
+Five server game services live in `src/lib/server/services/`; Warpaint lives under `src/lib/features/gamemodes/warpaint/server/`. They accept repositories but also import time, datasets, randomness, logging, and production singleton instances.
+
+On the client, `useGameEngine.ts` handles Weapon, Unusual, and Warpaint. Map, Cosmetic, and Weapon 2 repeat similar lifecycle code in pages. `GameShell.svelte` assumes a string guess name, which does not fit Map's `name.value`. Existing browser tests intercept REST URLs, so their setup must change with the transport.
+
+### Mode-specific rules to retain
+
+| Mode     | Rules and data                                                                                                                                                | Presentation-specific behavior                                            |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Weapon   | Exact-name lookup; 2007 release-year fallback; class aliases; order-sensitive equality and partial array overlap; ammo comparison                             | Comparison grid and Weapon-only share emoji grid                          |
+| Weapon 2 | Answer pool requires more than one attribute; picker still lists all weapons; mask answer name; initial clue is index 1; keep `slice(1, tries + 2)` semantics | Separate stored clues and revealed answer                                 |
+| Map      | Case-insensitive lookup; game-mode/year comparisons; stored image origin with x 0..1920 and y 0..1080                                                         | Nested name feedback, expanding image, stored answer label                |
+| Cosmetic | Quarter-turn rotation; catalog image/class with stored fallback; class clue at attempt 9                                                                      | Obscured icon and stored `usedBy` clue                                    |
+| Unusual  | Quarter-turn rotation; catalog image/series with stored fallback; series clue at attempt 9                                                                    | Obscured effect and stored series clue                                    |
+| Warpaint | Unique-date upsert; crop fallback; collection/grade feedback; deterministic shortlist at attempt 4; collection and elimination at attempt 5                   | Larger crop at 1, canvas at 2, full image at 3; shortlist replaces picker |
+
+Current victory delays are 3,500 ms for Weapon, 500 ms for Weapon 2 and Cosmetic, 2,000 ms for Map and Warpaint, and 1,000 ms for Unusual. Warpaint already removes the delay with reduced motion. These are baselines for presentation improvements, not mandatory delays to preserve forever.
+
+Unusual currently sends some loading failures to the route error page, while other modes show inline recovery. That difference should be removed where inline recovery is more useful.
+
+Weapon's initial GET reads only the win count and returns zero when no daily row exists. Preserve that storage behavior in its load service unless there is a concrete reason to initialize earlier. Map uses `Math.random` for coordinates and `crypto.randomInt` for answer selection; inject those sources and preserve the selection bounds.
+
+### Browser storage compatibility
+
+All modes use `<prefix>_guesses`, `<prefix>_last_event`, `<prefix>_streak`, and `<prefix>_stats`.
+
+| Page mode  | Prefix     | Additional keys                             |
+| ---------- | ---------- | ------------------------------------------- |
+| `weapon`   | `weapon`   | None                                        |
+| `weapon-2` | `weapon_2` | `weapon_2_clues`, `weapon_2_correct_weapon` |
+| `map`      | `map`      | `map_todays_map_name`                       |
+| `cosmetic` | `cosmetic` | `cosmetic_used_by`                          |
+| `unusual`  | `unusual`  | `unusual_series`                            |
+| `warpaint` | `warpaint` | Clues embedded in guess responses           |
+
+Weapon 2 stores `{ name, correct }` guesses without `guessedAt`; its last-event record supplies the date. Keep the existing key names and accept existing serialized shapes. Do not impose a common wire DTO on persisted data. Keep sparse statistics histograms compatible, including serialized null buckets.
+
+## 3. Target structure
+
+Group by use case first. Put pure mode-specific calculations within the use case they serve. Share a mode model or selection function only when several use cases need it.
 
 Proposed paths:
 
 ```text
-src/lib/
-  features/
-    games/
-      contracts.ts
-      mode-metadata.ts
-      resolve-daily/
-        service.ts
-        ports.ts
-      submit-guess/
-        service.ts
-        ports.ts
-        input-schema.ts
-      load-game/
-        contracts.ts
-      player-progress/
-        model.ts
-        restore-progress.ts
-        accept-guess.ts
-        complete-victory.ts
-        ports.ts
-        local-storage-repo.ts
-        controller.svelte.ts
-      presentation/
-        GameShell.svelte
-        GameLoadingSkeleton.svelte
-        CommunityStatus.svelte
-        CompletedResult.svelte
-        VictoryDialog.svelte
-        StatsDialog.svelte
-        Input.svelte
-        YesterdayAnswer.svelte
-      modes/
-        cosmetic/
-          contracts.ts
-          load-game/controller.remote.ts
-          submit-guess/controller.remote.ts
-          yesterday/controller.remote.ts
-          server/
-            model.ts
-            application.server.ts
-            evaluate-guess.ts
-            project-current.ts
-            daily-repo.prisma.server.ts
-          client/
-            progress-policy.ts
-            progress-repo.ts
-            CosmeticGame.svelte
-            Hints.svelte
-            GuessesList.svelte
-        weapon/
-        weapon-two/
-        map/
-        unusual/
-        warpaint/
-      catalogs/
-        weapon-catalog.server.ts
-        map-catalog.server.ts
-        cosmetic-catalog.server.ts
-        unusual-catalog.server.ts
-        warpaint-catalog.server.ts
-    metrics/
-      record-guess/service.ts
-      record-page-view/service.ts
-      get-dashboard/service.ts
-      set-logging/service.ts
-      ports.ts
-      server/application.server.ts
-      server/metrics-repo.prisma.server.ts
-    notifications/
-      get-public/service.ts
-      get-admin/service.ts
-      update/service.ts
-      set-active/service.ts
-      ports.ts
-      server/notification-repo.prisma.server.ts
-      presentation/
-    admin-session/
-      authenticate/service.ts
-      verify-session/service.ts
-      server/cookie-controller.server.ts
-      server/hmac-token.server.ts
-    admin-logs/
-      list/service.ts
-      list/controller.remote.ts
-      server/log-repo.prisma.server.ts
-    patch-notes/
-    preferences/
-    theme/
-  server/
-    composition/
-      games/cosmetic.ts
-      games/weapon.ts
-      games/weapon-two.ts
-      games/map.ts
-      games/unusual.ts
-      games/warpaint.ts
-      metrics.ts
-      notifications.ts
-      admin.ts
-    prisma.ts
-    generated/prisma/
-    data/
-  shared/
-    time.ts
-    result.ts
-  components/ui/
-src/routes/                         # Existing page paths remain
-tests/unit/features/                # Mirrors use cases
-tests/integration/                  # Browser and real-database coverage
+src/lib/features/games/
+  contracts.ts
+  mode-metadata.ts
+  submit-guess/
+    service.server.ts                  # One common server service implementation
+    input-schema.server.ts
+    cosmetic.server.ts                 # Cosmetic comparison rule
+    cosmetic.remote.ts                 # One command export
+    cosmetic.dependencies.server.ts    # Constructs only that use case
+    weapon.server.ts
+    weapon.remote.ts
+    weapon.dependencies.server.ts
+    ...                                # Other mode bindings
+    client-controller.svelte.ts        # Pending state and UI feedback
+  load-game/
+    cosmetic-service.server.ts         # Load-specific business logic
+    cosmetic.remote.ts
+    cosmetic.dependencies.server.ts
+    weapon-service.server.ts
+    ...
+  get-yesterday/
+    service.server.ts                  # Common name/date workflow
+    controller.remote.ts               # One getYesterdayAnswer(mode) query
+    input-schema.server.ts
+    registry.server.ts                 # Only yesterday services
+    cosmetic.dependencies.server.ts
+    ...                                # Other configured yesterday services
+  restore-progress/
+    service.ts
+  record-guess/
+    service.ts                         # Browser progress after acceptance
+    cosmetic.ts                        # Mode-specific extra-state update
+    ...
+  clear-statistics/
+    service.ts
+  common/
+    daily.server.ts                    # Server-only lookup helper, no endpoint
+    progress.ts                        # Browser-safe progress model
+  cosmetic/
+    contracts.ts                       # Browser-safe feedback types
+    model.server.ts                    # Internal catalog/daily record types
+    select-answer.server.ts            # Reused by load/guess/yesterday
+    selection-log.server.ts
+  weapon/
+    contracts.ts
+    model.server.ts
+    select-answer.server.ts
+  ...
+  repositories/
+    cosmetic.prisma.server.ts          # One adapter, several narrow consumers
+    weapon.prisma.server.ts
+    ...
+    progress.local-storage.ts
+  ui/
+    GameShell.svelte
+    Input.svelte
+    ...
+    cosmetic/CosmeticGame.svelte
+    cosmetic/Hints.svelte
+    cosmetic/GuessesList.svelte
+    ...
+
+src/lib/features/
+  metrics/record-guess/service.server.ts
+  metrics/get-dashboard/service.server.ts
+  metrics/set-logging/service.server.ts
+  notifications/get-public/service.server.ts
+  notifications/update/service.server.ts
+  notifications/set-active/service.server.ts
+  admin-session/verify/service.server.ts
+  admin-logs/list/service.server.ts
+  admin-logs/list/controller.remote.ts
+  preferences/
+  patch-notes/
+  theme/
+
+src/lib/server/
+  prisma.ts
+  generated/prisma/                     # Keep configured output location
+  data/                                # Existing JSON datasets can stay here
+src/lib/common/time.ts                  # Pure UTC helpers, safe in either environment
+src/lib/common/random.ts                # Browser-safe dependency type only
+src/lib/common/random.server.ts         # Server random-item implementation
+src/lib/components/ui/                  # Existing UI primitives
+src/routes/                            # Existing page route paths
+tests/unit/features/                   # Mirrors use cases
+tests/integration/
 ```
 
-This tree names the intended ownership. Add files when their responsibilities are extracted; do not create empty layers for every folder. A three-line pure function does not need an interface and implementation class.
-
-Existing generated Prisma output stays at its configured path. Static source datasets can stay under `$lib/server/data` initially. Catalog adapters hide their location from services. Update Python producer paths and their tests if a later move changes where generated datasets are written.
+Do not create every file in advance. A small server use case can keep its private types and dependency interfaces in `service.server.ts`. Client use cases use `service.ts`. Put types needed on both sides in browser-safe `contracts.ts` files. A component with no business or persistence logic does not need a service or repository. Use `common` for reusable folders and modules throughout the target structure.
 
 ### Dependency direction
 
 ```text
-page / component
-  -> client controller -> progress service -> progress repository port
-  -> remote controller -> application service -> repository port
-                                      -> mode policy
-
-composition root -> concrete repositories + services + external adapters
-Prisma repository -> Prisma client
-localStorage repository -> browser Storage
+remote controller -> focused service -> consumer-owned interfaces
+                                      -> pure business helpers
+remote controller -> use-case registry -> selected focused service
+repository adapter -> Prisma / JSON / localStorage
+dependencies.server.ts -> constructs one service with concrete dependencies
+Svelte controller -> client services + injected remote function
 ```
 
-Rules:
+Services do not import Svelte, `$app/*`, `@sveltejs/kit`, Prisma, browser globals, `fetch`, environment variables, or production singletons. Composition modules can import concrete resources but contain no selection, comparison, or progression rules.
 
-1. Business services accept plain values and injected dependencies. They do not import Svelte, `$app/*`, `@sveltejs/kit`, Prisma, browser globals, `fetch`, environment variables, or production singleton instances.
-2. Controllers parse transport data, authorize requests, map expected failures, and choose framework responses. Services own clue rules, scoring, progression, and notification edit rules.
-3. Repository interfaces belong to their consumers. Implementations translate between storage records and application models. They do not decide which answer to select or when a clue unlocks.
-4. Pure models and functions may be shared with the browser. Private catalogs, answers, database access, and credentials stay behind server-only modules.
-5. A folder named `server` inside a feature is not itself a SvelteKit import guard. Use `.server.ts` for concrete server modules and `$lib/server` for composition roots. Remote controllers are `.remote.ts` files outside `$lib/server` so clients can import the generated stubs.
-6. Split browser-safe contracts from server models. Never return a Prisma row by spreading it into a public DTO.
-7. Use `$lib/...` consistently in application code. Migrate existing `#lib` imports gradually; keep the package import alias until scripts and tests no longer need it.
+### Enforced server-only boundaries
 
-Plain factories provide sufficient DI. Tests pass in fake clocks, deterministic random sources, in-memory repositories, and recording metrics sinks. Production composition roots instantiate stateless services once. Player state and request cookies are never singleton dependencies.
+Every server-only implementation in the target structure must be under `$lib/server` or named `*.server.ts`. For feature-local files, consistently use the suffix. This includes business services, comparison/selection functions, daily lookup helpers, repositories, registries, dependency wiring, and server validation schemas. Pure business logic still gets the suffix when it is intended to run only on the server.
 
-## 4. Shared server use cases
+The protected directory is `$lib/server`; do not assume an arbitrary nested directory named `server` is protected. Existing Prisma generation and datasets stay under `$lib/server`. Framework entry points such as `+page.server.ts` already have the appropriate boundary.
 
-There are three useful pieces of shared server behavior:
+Remote controllers use SvelteKit's special `.remote.ts` convention. They may import server-only services and registries while the client imports only their generated stubs. Do not rename them to `.remote.server.ts` or put unrelated exports in them.
 
-- Resolve an existing daily record or select and persist one.
-- Submit a guess, record a correct answer, and record metrics.
-- Load the data a mode needs, including its public current-game projection and picker options.
+Only deliberately browser-safe contracts, UTC helpers, UI metadata, and client use cases remain ordinary `.ts` files. Public types live in contracts, not in a server module imported by a component. Keep browser-safe and server exports in separate modules; a convenience barrel must not re-export a private implementation. Verify the boundary with a production build as well as import checks.
 
-The first two warrant small generic services. The third usually needs only a short mode-specific function. Do not add a generic loader with flags for every loading variation.
+Use `$lib/...` consistently for new application imports. Existing `#lib` aliases can remain until their consumers migrate. Keep dataset producer paths stable unless a move is necessary, and update Python producers/tests together if it is.
 
-### 4.1 Common contracts
+## 4. Small interfaces and common code
+
+### Consumer-owned interfaces
+
+The service declares what it needs, not what the repository happens to offer. TypeScript's structural typing provides the useful part of Go's interface model here.
+
+For example, the load service accepts a repository with two methods. The submit service accepts those two methods plus a counter increment. A concrete Prisma adapter can have all three. A unit test for loading only has to provide two.
+
+Do not pass `PrismaClient`, a global `Dependencies` object, or a mode-wide repository interface to every service. Do not add methods to an interface merely because a sibling use case needs them. Use a plain injected function for a one-function dependency when an interface would add no clarity.
+
+### Common pieces
+
+| Common piece            | Why reuse it                                      | Keep outside it                            |
+| ----------------------- | ------------------------------------------------- | ------------------------------------------ |
+| `resolveDaily` helper   | Find or select/persist a daily record             | Mode comparison, metrics, client state     |
+| `SubmitGuessService`    | Time capture, evaluation, win update, metrics     | Mode-specific clue algorithm               |
+| `GetYesterdayService`   | Previous UTC day and answer-name lookup           | Current-game projection                    |
+| Progress transitions    | Restore, accept result, streak/statistics updates | Svelte stores, DOM, image effects          |
+| Presentation components | Existing shell, picker, stats and completion UI   | Assumptions about every mode's guess shape |
+
+Loading currently varies enough that simple mode-specific load services are a better starting point than a generic loader with four type parameters. They still share `resolveDaily`. If two loaders become identical, extract the demonstrated common part then.
+
+### Common contracts
 
 File: `src/lib/features/games/contracts.ts`
 
 ```ts
-export type GameModeId = 'weapon' | 'weapon-2' | 'map' | 'cosmetic' | 'unusual' | 'warpaint';
+export const GAME_MODE_IDS = [
+	'weapon',
+	'weapon-2',
+	'map',
+	'cosmetic',
+	'unusual',
+	'warpaint'
+] as const;
+export type GameModeId = (typeof GAME_MODE_IDS)[number];
 
 export interface GuessInput {
 	guess: string;
@@ -272,19 +318,15 @@ export interface GuessResult {
 	guessedAt: string;
 }
 
-export type PlayResult<T> = { ok: true; value: T } | { ok: false; reason: 'invalid-guess' };
+export type Evaluation<T> = { ok: true; value: T } | { ok: false; reason: 'invalid-guess' };
 ```
 
-The common result deliberately has no `name`, `thumbnail`, `attributes`, or hint union. Each mode owns those fields. `GameModeId` is an explicit list of registered modes, not a reason for the core services to branch on mode.
+No common `name`, `thumbnail`, or union of every clue field is needed. Map can keep its nested name, and Weapon 2 can keep attributes. These IDs are public route/API IDs; `weapon_2` remains a separate legacy storage prefix.
 
-File: `src/lib/shared/time.ts`
+File: `src/lib/common/time.ts`
 
 ```ts
-export interface Clock {
-	now(): Date;
-}
-
-// Application-owned UTC calendar date, formatted YYYY-MM-DD.
+// An internally produced YYYY-MM-DD UTC date.
 export type DayKey = string;
 
 export function utcDay(date: Date): DayKey {
@@ -298,128 +340,139 @@ export function previousUtcDay(date: Date): DayKey {
 }
 ```
 
-Validate external date strings at controllers if any use case later accepts them. Today's date comes from the injected server clock, not a client-supplied date. Preserve the existing `dayjs.utc().format()` timestamp representation through an injected formatter during migration.
+The server chooses today's date. If a future endpoint accepts a date, validate it at the boundary. Keep the current Dayjs timestamp formatting initially so existing browser records remain comparable.
 
-### 4.2 Resolve the daily answer
+### Item-based randomness
 
-File: `src/lib/features/games/resolve-daily/ports.ts`
+Business rules ask for an item, not a random array index. Keep the dependency type browser-safe and its production implementation server-only.
+
+File: `src/lib/common/random.ts`
 
 ```ts
-import type { DayKey } from '$lib/shared/time';
+export type GetRandomItem = <T>(items: readonly T[]) => T;
+```
 
-export interface DailyRepository<Daily, Selection> {
-	find(day: DayKey): Promise<Daily | null>;
-	saveSelection(day: DayKey, selection: Selection): Promise<Daily>;
+File: `src/lib/common/random.server.ts`
+
+```ts
+import { randomInt } from 'node:crypto';
+import type { GetRandomItem } from './random';
+
+export const getRandomItem: GetRandomItem = (items) => {
+	if (items.length === 0) throw new Error('Cannot select a random item from an empty list');
+	return items[randomInt(items.length)]!;
+};
+```
+
+Index arithmetic is confined to this adapter. It samples uniformly without mutating the input. A deterministic test can inject `<T>(items: readonly T[]) => items[0]!` for a known nonempty fixture. Keep a separate numeric random dependency for continuous values or coordinates; do not allocate thousands of coordinate items just to use this helper.
+
+### Common daily lookup
+
+File: `src/lib/features/games/common/daily.server.ts`
+
+```ts
+import type { DayKey } from '$lib/common/time';
+
+// This helper consumes both methods, and nothing else.
+export interface DailyStore<Daily, Selection> {
+	findDaily(day: DayKey): Promise<Daily | null>;
+	saveDaily(day: DayKey, selection: Selection): Promise<Daily>;
+}
+
+export async function resolveDaily<Daily, Selection>(
+	repo: DailyStore<Daily, Selection>,
+	day: DayKey,
+	choose: () => Selection,
+	onSelected: (selection: Selection) => void
+): Promise<Daily> {
+	const existing = await repo.findDaily(day);
+	if (existing) return existing;
+
+	const selection = choose();
+	const saved = await repo.saveDaily(day, selection);
+	onSelected(selection);
+	return saved;
+}
+```
+
+`onSelected` is a small injected logging function. Its adapter handles asynchronous logging failures. Preserve existing event names and messages; Warpaint supplies a no-op because it currently does not log selection. It records an attempted selection, not a claim of exactly one event across concurrent writers.
+
+The helper always uses the persisted result. Warpaint's upsert may return the row another request created. For the other tables, this helper does not provide atomic initialization; section 9 explains the schema constraint.
+
+## 5. Submit a guess: complete server example
+
+This example uses Cosmetic to show the full dependency path. All paths in code examples are proposed implementation files.
+
+### The focused service
+
+File: `src/lib/features/games/submit-guess/service.server.ts`
+
+```ts
+import type { DayKey } from '$lib/common/time';
+import { utcDay } from '$lib/common/time';
+import type { Evaluation, GameModeId, GuessInput } from '../contracts';
+import { resolveDaily, type DailyStore } from '../common/daily.server';
+
+export interface SubmitGuessRepository<Daily, Selection> extends DailyStore<Daily, Selection> {
 	incrementWins(day: DayKey): Promise<void>;
 }
-```
-
-File: `src/lib/features/games/resolve-daily/service.ts`
-
-```ts
-import type { DayKey } from '$lib/shared/time';
-import type { DailyRepository } from './ports';
-
-export function createResolveDailyService<Daily, Selection>(deps: {
-	repo: DailyRepository<Daily, Selection>;
-	select: (day: DayKey) => Selection;
-	onSelected: (selection: Selection, day: DayKey) => void;
-}) {
-	return async function resolveDaily(day: DayKey): Promise<Daily> {
-		const existing = await deps.repo.find(day);
-		if (existing) return existing;
-
-		const selection = deps.select(day);
-		const saved = await deps.repo.saveSelection(day, selection);
-		deps.onSelected(selection, day);
-		return saved;
-	};
-}
-```
-
-`onSelected` is a logging adapter, not a place for extra game rules. It must handle asynchronous logging failures internally. Preserve existing mode event names and messages. Warpaint can inject a no-op because its current service does not log selections.
-
-`saveSelection` returns the persisted record. Warpaint may return an existing winner of a concurrent upsert. Consumers must use that returned record rather than assuming their random selection won.
-
-Concurrency for the other five tables is discussed in section 8. This interface does not claim that `find` followed by `saveSelection` is atomic.
-
-### 4.3 Submit a guess
-
-File: `src/lib/features/games/submit-guess/ports.ts`
-
-```ts
-import type { GameModeId } from '../contracts';
-import type { DayKey } from '$lib/shared/time';
 
 export interface GuessMetrics {
-	// The implementation contains failures, matching current metrics behavior.
-	record(event: {
+	// Recording is best-effort. The implementation contains its failures.
+	recordGuess(event: {
 		mode: GameModeId;
 		day: DayKey;
 		attempt: number;
 		correct: boolean;
 	}): Promise<void>;
 }
-```
 
-File: `src/lib/features/games/submit-guess/service.ts`
-
-```ts
-import type { Clock, DayKey } from '$lib/shared/time';
-import { utcDay } from '$lib/shared/time';
-import type { GameModeId, GuessInput, PlayResult } from '../contracts';
-import type { GuessMetrics } from './ports';
-
-export function createSubmitGuessService<Feedback extends { correct: boolean }>(deps: {
-	mode: GameModeId;
-	clock: Clock;
+interface Dependencies<Daily, Selection, Feedback> {
+	repo: SubmitGuessRepository<Daily, Selection>;
+	choose: () => Selection;
+	compare: (input: GuessInput, daily: Daily, day: DayKey) => Evaluation<Feedback>;
+	now: () => Date;
 	formatTimestamp: (date: Date) => string;
-	evaluate: (input: GuessInput, context: { day: DayKey }) => Promise<PlayResult<Feedback>>;
-	incrementWins: (day: DayKey) => Promise<void>;
 	metrics: GuessMetrics;
-}) {
-	return async function submitGuess(
-		input: GuessInput
-	): Promise<PlayResult<Feedback & { guessedAt: string }>> {
-		const now = deps.clock.now();
+	mode: GameModeId;
+	onSelected: (selection: Selection) => void;
+}
+
+export class SubmitGuessService<Daily, Selection, Feedback extends { correct: boolean }> {
+	constructor(private readonly deps: Dependencies<Daily, Selection, Feedback>) {}
+
+	async execute(input: GuessInput): Promise<Evaluation<Feedback & { guessedAt: string }>> {
+		const now = this.deps.now();
 		const day = utcDay(now);
-		const evaluated = await deps.evaluate(input, { day });
-		if (!evaluated.ok) return evaluated;
+		const daily = await resolveDaily(this.deps.repo, day, this.deps.choose, this.deps.onSelected);
+		const result = this.deps.compare(input, daily, day);
+		if (!result.ok) return result;
 
-		if (evaluated.value.correct) await deps.incrementWins(day);
-
-		await deps.metrics.record({
-			mode: deps.mode,
+		if (result.value.correct) await this.deps.repo.incrementWins(day);
+		await this.deps.metrics.recordGuess({
+			mode: this.deps.mode,
 			day,
 			attempt: input.numberOfGuesses,
-			correct: evaluated.value.correct
+			correct: result.value.correct
 		});
 
 		return {
 			ok: true,
-			value: { ...evaluated.value, guessedAt: deps.formatTimestamp(now) }
+			value: { ...result.value, guessedAt: this.deps.formatTimestamp(now) }
 		};
-	};
+	}
 }
 ```
 
-The clock is read once per submission. Selection, counter updates, and metrics share the captured day. A slow request crossing midnight must not record its answer against one day and its metrics against another.
+The business sequence is visible in `execute`. The service captures time once so selection, comparison, win updates, and metrics use the same day. Warpaint's deterministic clues use that captured day; Cosmetic's comparison can ignore the third argument. The dependency type cannot load an admin dashboard or mutate notifications.
 
-Evaluation can contain asynchronous daily lookup but should delegate comparisons to a pure mode function. Recording metrics is not part of that comparison.
+The three generic types represent actual differences in persisted records, newly selected metadata, and feedback. Do not grow this into a configurable workflow with hooks for every future operation. A mode that needs a different submission workflow can have its own focused service.
 
-Weapon's additional `numberOfCorrectGuesses` response field belongs in its submit use case. Call the shared service, then add the post-increment count through the Weapon repository. Do not burden the other five modes with that field or make the shared service inspect a mode ID.
+Resolve-before-compare preserves lazy daily initialization for normal submissions. Warpaint currently rejects unknown catalog names before creating a row. Give its endpoint a focused `SubmitWarpaintGuessService` in `submit-guess/warpaint-service.server.ts`: its `execute` method validates the catalog name, then delegates to an injected instance of the common submit service. This preserves the ordering without adding lifecycle hooks to every mode or putting business validation in the remote controller. In all cases, rejected guesses must not increment wins or metrics.
 
-This preserves today's anonymous accounting model. A correct request increments the community count; the browser prevents normal repeat submissions. There is no server-side player session or durable idempotency key in the current schema. Do not promise exactly-once wins or silently add automatic command retries.
+### Cosmetic model and rules
 
-## 5. Concrete server slice: Cosmetic
-
-Cosmetic is a useful first extraction because it has a custom persisted clue, a custom public projection, and duplicated client lifecycle code.
-
-The following examples form the intended server slice. Other modes supply the same kinds of dependencies with their own models. Paths shown here are proposed files, not files created by this documentation branch.
-
-### 5.1 Models and pure rules
-
-File: `src/lib/features/games/modes/cosmetic/server/model.ts`
+File: `src/lib/features/games/cosmetic/model.server.ts`
 
 ```ts
 export interface Cosmetic {
@@ -440,96 +493,78 @@ export interface CosmeticDaily extends CosmeticSelection {
 }
 ```
 
-File: `src/lib/features/games/modes/cosmetic/contracts.ts`
+File: `src/lib/features/games/cosmetic/contracts.ts`
 
 ```ts
-import type { GuessResult } from '../../contracts';
-
-export interface CosmeticGuess extends GuessResult {
+export interface CosmeticFeedback {
+	correct: boolean;
 	name: string;
 	thumbnail: string;
 	usedBy?: string;
 }
+```
 
-export interface CosmeticCurrent {
-	cosmetic: { thumbnail: string; rotation: number };
-	numbersOfCorrectGuesses: number;
-}
+File: `src/lib/features/games/cosmetic/select-answer.server.ts`
 
-export interface CosmeticGameData {
-	current: CosmeticCurrent;
-	options: Array<{ name: string; thumbnail: string }>;
+```ts
+import type { GetRandomItem } from '$lib/common/random';
+import type { Cosmetic, CosmeticSelection } from './model.server';
+
+export function selectCosmetic(
+	catalog: readonly Cosmetic[],
+	getRandomItem: GetRandomItem
+): CosmeticSelection {
+	const item = getRandomItem(catalog);
+	return {
+		name: item.name,
+		thumbnail: item.image,
+		usedBy: item.usedBy,
+		rotation: getRandomItem([0, 90, 180, 270])
+	};
 }
 ```
 
-Keep the legacy `numbersOfCorrectGuesses` spelling while moving the implementation. Renaming wire fields is allowed, but doing it separately makes comparison and rollback easier.
+Check nonempty catalogs at startup; the random-item adapter also rejects an empty list if that invariant is broken later. The rotation list preserves the existing equally likely quarter-turn choices. Dataset loading belongs at the storage/composition boundary. Services receive readonly domain data and do not import JSON files themselves.
 
-File: `src/lib/features/games/modes/cosmetic/server/evaluate-guess.ts`
+File: `src/lib/features/games/submit-guess/cosmetic.server.ts`
 
 ```ts
-import type { GuessInput } from '../../../contracts';
-import type { CosmeticGuess } from '../contracts';
-import type { Cosmetic, CosmeticDaily } from './model';
+import type { Evaluation, GuessInput } from '../contracts';
+import type { Cosmetic, CosmeticDaily } from '../cosmetic/model.server';
+import type { CosmeticFeedback } from '../cosmetic/contracts';
 
-export function evaluateCosmeticGuess(
+export function compareCosmetic(
 	input: GuessInput,
 	daily: CosmeticDaily,
 	catalog: readonly Cosmetic[]
-): Omit<CosmeticGuess, 'guessedAt'> {
+): Evaluation<CosmeticFeedback> {
 	const guessed = catalog.find((item) => item.name === input.guess);
 	const answer = catalog.find((item) => item.name === daily.name);
-
 	return {
-		name: guessed?.name ?? '',
-		thumbnail: guessed?.image ?? '',
-		correct: input.guess === daily.name,
-		usedBy: input.numberOfGuesses >= 9 ? (answer?.usedBy ?? daily.usedBy) : undefined
+		ok: true,
+		value: {
+			correct: input.guess === daily.name,
+			name: guessed?.name ?? '',
+			thumbnail: guessed?.image ?? '',
+			usedBy: input.numberOfGuesses >= 9 ? (answer?.usedBy ?? daily.usedBy) : undefined
+		}
 	};
 }
 ```
 
-This deliberately preserves Cosmetic's current unknown-name behavior. Warpaint rejects names outside its catalog. Do not silently turn those different legacy behaviors into one generic name validator. A later API cleanup can make invalid-input behavior consistent; valid player submissions must already match before that change.
+This pure function owns Cosmetic's comparison and clue rule. It is within the submit use case, not hidden inside a mode application factory. It preserves the current unknown-name fallback. A transport validation improvement can reject bad input with a useful message, but must not silently change valid-name matching or clue thresholds.
 
-File: `src/lib/features/games/modes/cosmetic/server/project-current.ts`
+### Concrete repository, narrow consumers
 
-```ts
-import type { CosmeticCurrent } from '../contracts';
-import type { Cosmetic, CosmeticDaily } from './model';
-
-export function projectCurrentCosmetic(
-	daily: CosmeticDaily,
-	catalog: readonly Cosmetic[]
-): CosmeticCurrent {
-	const answer = catalog.find((item) => item.name === daily.name);
-	return {
-		cosmetic: {
-			thumbnail: answer?.image ?? daily.thumbnail,
-			rotation: daily.rotation
-		},
-		numbersOfCorrectGuesses: daily.hasWon
-	};
-}
-```
-
-The public projection omits the answer name and the unrevealed class clue. Keep the existing image identifiers and CDN behavior. This is not a redesign of how difficult it is to infer an answer from image assets.
-
-### 5.2 Repository adapter
-
-File: `src/lib/features/games/modes/cosmetic/server/daily-repo.prisma.server.ts`
+File: `src/lib/features/games/repositories/cosmetic.prisma.server.ts`
 
 ```ts
 import type { PrismaClient } from '$lib/server/generated/prisma/client';
-import type { DailyRepository } from '../../../resolve-daily/ports';
-import type { DayKey } from '$lib/shared/time';
-import type { CosmeticDaily, CosmeticSelection } from './model';
+import type { DayKey } from '$lib/common/time';
+import type { CosmeticDaily, CosmeticSelection } from '../cosmetic/model.server';
 
-type Database = Pick<PrismaClient, 'dailyCosmetics'>;
-
-export function createCosmeticDailyRepository(
-	db: Database
-): DailyRepository<CosmeticDaily, CosmeticSelection> {
-	const selectedAt = (day: DayKey) => new Date(`${day}T00:00:00.000Z`);
-
+export function createCosmeticRepository(db: Pick<PrismaClient, 'dailyCosmetics'>) {
+	const date = (day: DayKey) => new Date(`${day}T00:00:00.000Z`);
 	const project = (row: CosmeticDaily): CosmeticDaily => ({
 		name: row.name,
 		thumbnail: row.thumbnail,
@@ -539,21 +574,20 @@ export function createCosmeticDailyRepository(
 	});
 
 	return {
-		async find(day) {
-			const row = await db.dailyCosmetics.findFirst({
-				where: { selectedAt: selectedAt(day) }
-			});
+		async findDaily(day: DayKey): Promise<CosmeticDaily | null> {
+			const row = await db.dailyCosmetics.findFirst({ where: { selectedAt: date(day) } });
 			return row ? project(row) : null;
 		},
-		async saveSelection(day, selection) {
-			const row = await db.dailyCosmetics.create({
-				data: { selectedAt: selectedAt(day), ...selection }
-			});
-			return project(row);
+		async saveDaily(day: DayKey, selection: CosmeticSelection): Promise<CosmeticDaily> {
+			return project(
+				await db.dailyCosmetics.create({
+					data: { selectedAt: date(day), ...selection }
+				})
+			);
 		},
-		async incrementWins(day) {
+		async incrementWins(day: DayKey): Promise<void> {
 			await db.dailyCosmetics.updateMany({
-				where: { selectedAt: selectedAt(day) },
+				where: { selectedAt: date(day) },
 				data: { hasWon: { increment: 1 } }
 			});
 		}
@@ -561,116 +595,45 @@ export function createCosmeticDailyRepository(
 }
 ```
 
-The deprecated `thumbnail` column remains populated because the schema still requires it and old rows use it as a fallback. Keep `usedBy`, rotations, Map coordinates, and Unusual series in their existing columns.
+No `implements BigGameRepository` declaration is necessary. The returned object structurally satisfies the interfaces that different services consume. The service sees its declared subset; tests can provide that subset only. Repository implementation sharing is useful even when consumer interfaces stay separate.
 
-This example retains the old `findFirst`, `create`, and date-scoped `updateMany` semantics. Test UTC-midnight conversion against the real PostgreSQL `@db.Date` columns before replacing the existing Dayjs calls.
+Keep deprecated required fields such as `thumbnail` populated. They also serve as fallbacks for old records. Test `@db.Date` matching against PostgreSQL before replacing the existing Dayjs conversions.
 
-### 5.3 Compose the use cases
+### Wire only this use case
 
-File: `src/lib/features/games/modes/cosmetic/server/application.server.ts`
-
-```ts
-import type { Clock } from '$lib/shared/time';
-import { previousUtcDay, utcDay } from '$lib/shared/time';
-import { createResolveDailyService } from '../../../resolve-daily/service';
-import type { DailyRepository } from '../../../resolve-daily/ports';
-import { createSubmitGuessService } from '../../../submit-guess/service';
-import type { GuessMetrics } from '../../../submit-guess/ports';
-import type { CosmeticGameData } from '../contracts';
-import type { Cosmetic, CosmeticDaily, CosmeticSelection } from './model';
-import { evaluateCosmeticGuess } from './evaluate-guess';
-import { projectCurrentCosmetic } from './project-current';
-
-export function createCosmeticApplication(deps: {
-	repo: DailyRepository<CosmeticDaily, CosmeticSelection>;
-	catalog: readonly Cosmetic[];
-	clock: Clock;
-	randomIndex: (exclusiveMax: number) => number;
-	formatTimestamp: (date: Date) => string;
-	metrics: GuessMetrics;
-	logSelection: (selection: CosmeticSelection) => void;
-}) {
-	const resolveDaily = createResolveDailyService({
-		repo: deps.repo,
-		select: () => {
-			const item = deps.catalog[deps.randomIndex(deps.catalog.length)];
-			return {
-				name: item.name,
-				thumbnail: item.image,
-				usedBy: item.usedBy,
-				rotation: deps.randomIndex(4) * 90
-			};
-		},
-		onSelected: deps.logSelection
-	});
-
-	const submitGuess = createSubmitGuessService({
-		mode: 'cosmetic',
-		clock: deps.clock,
-		formatTimestamp: deps.formatTimestamp,
-		metrics: deps.metrics,
-		incrementWins: (day) => deps.repo.incrementWins(day),
-		evaluate: async (input, { day }) => ({
-			ok: true as const,
-			value: evaluateCosmeticGuess(input, await resolveDaily(day), deps.catalog)
-		})
-	});
-
-	return {
-		submitGuess,
-		async loadGame(): Promise<CosmeticGameData> {
-			const daily = await resolveDaily(utcDay(deps.clock.now()));
-			return {
-				current: projectCurrentCosmetic(daily, deps.catalog),
-				options: deps.catalog.map(({ name, image }) => ({ name, thumbnail: image }))
-			};
-		},
-		async getYesterday(): Promise<string> {
-			const daily = await resolveDaily(previousUtcDay(deps.clock.now()));
-			return daily.name;
-		}
-	};
-}
-```
-
-Check nonempty catalogs once when composing production services. Catalog lookup is a storage boundary too: JSON-backed catalog adapters own loading and parsing, while services receive readonly domain values. Weapon and Weapon 2 can share a catalog adapter and still have different answer pools.
-
-File: `src/lib/server/composition/games/cosmetic.ts`
+File: `src/lib/features/games/submit-guess/cosmetic.dependencies.server.ts`
 
 ```ts
-import { randomInt } from 'node:crypto';
 import dayjs from '$lib/configs/dayjsConfig';
+import { getRandomItem } from '$lib/common/random.server';
 import { db } from '$lib/server/prisma';
-import cosmetics from '$lib/server/data/cosmetics.json';
-import { createCosmeticApplication } from '$lib/features/games/modes/cosmetic/server/application.server';
-import { createCosmeticDailyRepository } from '$lib/features/games/modes/cosmetic/server/daily-repo.prisma.server';
-import { guessMetrics, selectionLog } from '$lib/server/composition/metrics';
+import catalog from '$lib/server/data/cosmetics.json';
+import { createCosmeticRepository } from '../repositories/cosmetic.prisma.server';
+import { selectCosmetic } from '../cosmetic/select-answer.server';
+import { compareCosmetic } from './cosmetic.server';
+import { SubmitGuessService } from './service.server';
+import { recordGameGuess } from '$lib/features/metrics/record-guess/dependencies.server';
+import { logCosmeticSelection } from '../cosmetic/selection-log.server';
 
-export const cosmeticApplication = createCosmeticApplication({
-	repo: createCosmeticDailyRepository(db),
-	catalog: cosmetics,
-	clock: { now: () => new Date() },
-	randomIndex: randomInt,
+export const submitCosmeticGuessService = new SubmitGuessService({
+	repo: createCosmeticRepository(db),
+	choose: () => selectCosmetic(catalog, getRandomItem),
+	compare: (input, daily) => compareCosmetic(input, daily, catalog),
+	now: () => new Date(),
 	formatTimestamp: (date) => dayjs.utc(date).format(),
-	metrics: guessMetrics,
-	logSelection: (selection) => {
-		selectionLog.record(
-			'Cosmetic',
-			`Selected cosmetic: ${selection.name} with rotation ${selection.rotation} degrees`
-		);
-	}
+	metrics: { recordGuess: (event) => recordGameGuess.execute(event) },
+	mode: 'cosmetic',
+	onSelected: logCosmeticSelection
 });
 ```
 
-`src/lib/server/composition/metrics.ts` supplies `guessMetrics: GuessMetrics` and `selectionLog.record(event, message): void`. The latter starts a repository write with an attached rejection handler. Section 10 specifies the underlying metrics and logging services. The example imports JSON directly at the composition boundary; replace that import with the catalog adapter when catalog validation is extracted.
+The metrics dependency exports one focused service. `cosmetic/selection-log.server.ts` is a tiny logging adapter for the existing Cosmetic event/message, with failures contained. Neither is a mode-wide business object. Section 10 describes their extraction.
 
-## 6. Remote functions as controllers
+Creating another lightweight repository wrapper around the same Prisma client is fine. Share the client, not a request or player state object. There is no need to invent a container to avoid a few constructor calls.
 
-Use a separate statically exported query or command for each operation. Remote files may import server-only composition roots; browser imports get SvelteKit's generated client function.
+### Remote controller
 
-The examples use Valibot for Standard Schema validation. It is not currently a dependency. Add it during the first remote-function implementation with `pnpm add valibot`; this plan does not install it. Keep schemas at the transport boundary, and retain domain checks in services where callers other than remote functions need them.
-
-File: `src/lib/features/games/submit-guess/input-schema.ts`
+File: `src/lib/features/games/submit-guess/input-schema.server.ts`
 
 ```ts
 import * as v from 'valibot';
@@ -686,661 +649,678 @@ export const guessInputSchema = v.strictObject({
 });
 ```
 
-This matches the normal payload already sent by every page and preserves Warpaint's rejection of extra action payloads. Older endpoints are inconsistent on malformed requests. Document those transport changes rather than mistaking them for game-rule changes. Do not trim or lowercase every guess; that would alter exact-name mode behavior.
+Valibot supplies Standard Schema validation for SvelteKit. It is not currently installed; add it during implementation with `pnpm add valibot`. Do not add it just to read this plan. Keep mode-specific catalog validation in the use case, and do not globally trim or lowercase guesses.
 
-File: `src/lib/features/games/modes/cosmetic/load-game/controller.remote.ts`
-
-```ts
-import { query } from '$app/server';
-import { cosmeticApplication } from '$lib/server/composition/games/cosmetic';
-
-export const getCosmeticGame = query(() => cosmeticApplication.loadGame());
-```
-
-File: `src/lib/features/games/modes/cosmetic/yesterday/controller.remote.ts`
-
-```ts
-import { query } from '$app/server';
-import { cosmeticApplication } from '$lib/server/composition/games/cosmetic';
-
-export const getYesterdayCosmetic = query(() => cosmeticApplication.getYesterday());
-```
-
-File: `src/lib/features/games/modes/cosmetic/submit-guess/controller.remote.ts`
+File: `src/lib/features/games/submit-guess/cosmetic.remote.ts`
 
 ```ts
 import { command } from '$app/server';
 import { error } from '@sveltejs/kit';
-import { guessInputSchema } from '../../../submit-guess/input-schema';
-import { cosmeticApplication } from '$lib/server/composition/games/cosmetic';
+import { guessInputSchema } from './input-schema.server';
+import { submitCosmeticGuessService } from './cosmetic.dependencies.server';
 
 export const submitCosmeticGuess = command(guessInputSchema, async (input) => {
-	const result = await cosmeticApplication.submitGuess(input);
+	const result = await submitCosmeticGuessService.execute(input);
 	if (!result.ok) error(400, 'Please select a cosmetic from the list.');
 	return result.value;
 });
 ```
 
-Keep factories and schemas in ordinary modules. Do not dynamically generate remote exports by iterating a registry. Static per-mode exports preserve result inference and make custom operations easy to add.
+One endpoint calls one service. The controller does not select answers, compute clues, increment counters, or record metrics. Export remote functions statically so SvelteKit can transform them and TypeScript can infer each result. A static remote function may look up a validated mode in a registry, as yesterday's query does below; do not generate remote exports dynamically by iterating that registry.
 
-### Loading and cache policy
+## 6. Load a game and get yesterday: independent services
 
-- Keep current-game data and yesterday's answer as separate queries. Yesterday is already independently rendered on most pages and is optional on Warpaint.
-- A current-game query can invoke lazy daily initialization, as the current GET endpoints do. Treat this as an idempotent initialization requirement, not as a player start or guess. Query re-execution must not increment metrics or wins.
-- Do not put player progress or today's answer in a build-time `prerender` function. Do not apply public CDN caching to per-day remote responses without an explicit expiry policy.
-- Scope query handles to a page/component instance. Do not store them in a module-global browser singleton.
-- Remote query caching differs from fresh REST fetches. On returning to a mode, refresh an already-cached current-game query and yesterday query. The client loading controller must expose an awaited fresh result before enabling guesses on a new visit. First SSR/hydration can use the request's initial query result.
-- Preserve the current reset behavior: progress is reconciled on initialization/remount. Do not add an automatic mid-game reset at midnight as part of this extraction. A mounted game's cross-midnight submission is a characterization case; changing that product behavior needs its own decision.
-- Keep loading/error policy mode-specific. Unusual currently fails the route load; Warpaint retains an inline load error and tolerates yesterday failure. Sharing data acquisition does not require changing these outcomes.
-- Keep community-counter ownership explicit. Initially, initialize it from load data and increment locally once at the existing victory delay. Do not also refresh and overwrite it after a command, which would double count or change the reveal timing. A later server-authoritative counter design can replace that policy.
-- Do not automatically retry a guess command after a network error. The server may already have processed it.
+These are separate use cases with separate dependencies. They do not access the submit service or a mode-wide application. Loading keeps a typed per-mode query; yesterday uses one query and a registry because its contract is uniform.
 
-The installed query API exposes `ready`, `current`, `loading`, `error`, and `refresh()`. SvelteKit commands return promises and expose `pending`. Use these APIs in framework controllers. Business services should know neither query handles nor command handles.
+### Load Cosmetic data
 
-### Thin page example
+File: `src/lib/features/games/load-game/cosmetic-service.server.ts`
+
+```ts
+import { utcDay } from '$lib/common/time';
+import { resolveDaily, type DailyStore } from '../common/daily.server';
+import type { Cosmetic, CosmeticDaily, CosmeticSelection } from '../cosmetic/model.server';
+
+interface Dependencies {
+	repo: DailyStore<CosmeticDaily, CosmeticSelection>;
+	catalog: readonly Cosmetic[];
+	choose: () => CosmeticSelection;
+	now: () => Date;
+	onSelected: (selection: CosmeticSelection) => void;
+}
+
+export class LoadCosmeticGameService {
+	constructor(private readonly deps: Dependencies) {}
+
+	async execute() {
+		const daily = await resolveDaily(
+			this.deps.repo,
+			utcDay(this.deps.now()),
+			this.deps.choose,
+			this.deps.onSelected
+		);
+		const answer = this.deps.catalog.find((item) => item.name === daily.name);
+		return {
+			current: {
+				cosmetic: {
+					thumbnail: answer?.image ?? daily.thumbnail,
+					rotation: daily.rotation
+				},
+				numbersOfCorrectGuesses: daily.hasWon
+			},
+			options: this.deps.catalog.map(({ name, image }) => ({ name, thumbnail: image }))
+		};
+	}
+}
+```
+
+The projection is load-specific business logic and lives in this service. It returns neither the answer name nor an unrevealed class clue. There is no `incrementWins` method in its repository interface and no metrics dependency.
+
+Keep the legacy counter spelling while migrating if that simplifies adapters. Public DTOs can later be normalized without changing table columns or rewriting stored guesses. Weapon's old guess response also contains a win count that the current engine does not consume; a legacy HTTP adapter can add it while the new transport omits redundant data. Verify all consumers before removing any field.
+
+File: `src/lib/features/games/load-game/cosmetic.dependencies.server.ts`
+
+```ts
+import { getRandomItem } from '$lib/common/random.server';
+import { db } from '$lib/server/prisma';
+import catalog from '$lib/server/data/cosmetics.json';
+import { createCosmeticRepository } from '../repositories/cosmetic.prisma.server';
+import { selectCosmetic } from '../cosmetic/select-answer.server';
+import { logCosmeticSelection } from '../cosmetic/selection-log.server';
+import { LoadCosmeticGameService } from './cosmetic-service.server';
+
+export const loadCosmeticGameService = new LoadCosmeticGameService({
+	repo: createCosmeticRepository(db),
+	catalog,
+	choose: () => selectCosmetic(catalog, getRandomItem),
+	now: () => new Date(),
+	onSelected: logCosmeticSelection
+});
+```
+
+File: `src/lib/features/games/load-game/cosmetic.remote.ts`
+
+```ts
+import { query } from '$app/server';
+import { loadCosmeticGameService } from './cosmetic.dependencies.server';
+
+export const getCosmeticGame = query(() => loadCosmeticGameService.execute());
+```
+
+### Get yesterday's answer through a use-case registry
+
+File: `src/lib/features/games/get-yesterday/service.server.ts`
+
+```ts
+import { previousUtcDay } from '$lib/common/time';
+import { resolveDaily, type DailyStore } from '../common/daily.server';
+
+// The controller needs only this operation from any registered service.
+export interface GetYesterdayAnswer {
+	execute(): Promise<string>;
+}
+
+interface Dependencies<Daily, Selection> {
+	repo: DailyStore<Daily, Selection>;
+	choose: () => Selection;
+	now: () => Date;
+	onSelected: (selection: Selection) => void;
+}
+
+export class GetYesterdayService<
+	Daily extends { name: string },
+	Selection
+> implements GetYesterdayAnswer {
+	constructor(private readonly deps: Dependencies<Daily, Selection>) {}
+
+	async execute(): Promise<string> {
+		const daily = await resolveDaily(
+			this.deps.repo,
+			previousUtcDay(this.deps.now()),
+			this.deps.choose,
+			this.deps.onSelected
+		);
+		return daily.name;
+	}
+}
+```
+
+This service needs a write method because the current application lazily creates a missing yesterday record. A read-only repository interface would misrepresent that behavior. Each adapter satisfies the common `DailyStore` contract with its own typed record and selection metadata. The registry only sees `GetYesterdayAnswer`, so those different types do not escape into the controller.
+
+File: `src/lib/features/games/get-yesterday/cosmetic.dependencies.server.ts`
+
+```ts
+import { getRandomItem } from '$lib/common/random.server';
+import { db } from '$lib/server/prisma';
+import catalog from '$lib/server/data/cosmetics.json';
+import { createCosmeticRepository } from '../repositories/cosmetic.prisma.server';
+import { selectCosmetic } from '../cosmetic/select-answer.server';
+import { logCosmeticSelection } from '../cosmetic/selection-log.server';
+import { GetYesterdayService } from './service.server';
+
+export const getYesterdayCosmeticService = new GetYesterdayService({
+	repo: createCosmeticRepository(db),
+	choose: () => selectCosmetic(catalog, getRandomItem),
+	now: () => new Date(),
+	onSelected: logCosmeticSelection
+});
+```
+
+The other five `get-yesterday/<mode>.dependencies.server.ts` files construct the same service with their corresponding repositories and selection rules. Use `weapon-two` in filenames and `weapon-2` as the public mode key. These bindings stay private to this operation; none exports load or guess services.
+
+File: `src/lib/features/games/get-yesterday/registry.server.ts`
+
+```ts
+import type { GameModeId } from '../contracts';
+import type { GetYesterdayAnswer } from './service.server';
+import { getYesterdayWeaponService } from './weapon.dependencies.server';
+import { getYesterdayWeaponTwoService } from './weapon-two.dependencies.server';
+import { getYesterdayMapService } from './map.dependencies.server';
+import { getYesterdayCosmeticService } from './cosmetic.dependencies.server';
+import { getYesterdayUnusualService } from './unusual.dependencies.server';
+import { getYesterdayWarpaintService } from './warpaint.dependencies.server';
+
+export const yesterdayServices = {
+	weapon: getYesterdayWeaponService,
+	'weapon-2': getYesterdayWeaponTwoService,
+	map: getYesterdayMapService,
+	cosmetic: getYesterdayCosmeticService,
+	unusual: getYesterdayUnusualService,
+	warpaint: getYesterdayWarpaintService
+} satisfies Record<GameModeId, GetYesterdayAnswer>;
+```
+
+File: `src/lib/features/games/get-yesterday/input-schema.server.ts`
+
+```ts
+import * as v from 'valibot';
+import { GAME_MODE_IDS } from '../contracts';
+
+export const gameModeSchema = v.picklist(GAME_MODE_IDS);
+```
+
+File: `src/lib/features/games/get-yesterday/controller.remote.ts`
+
+```ts
+import { query } from '$app/server';
+import { gameModeSchema } from './input-schema.server';
+import { yesterdayServices } from './registry.server';
+
+export const getYesterdayAnswer = query(gameModeSchema, (mode) => {
+	return yesterdayServices[mode].execute();
+});
+```
+
+The schema rejects unsupported mode values before lookup. The registry's `satisfies` check catches a missing mode or incompatible service at compile time. The client gets `Promise<string>`-compatible query results for every mode without a cast or result union. Query arguments distinguish cache entries, so `getYesterdayAnswer('map')` and `getYesterdayAnswer('cosmetic')` do not share a cache key.
+
+The lookup belongs to the controller; the business service still receives ordinary injected dependencies and knows nothing about a registry. Construct stateless instances once, and call the injected clock on each execution. Do not cache yesterday's date or answer in the registry. No current request, cookie, or player progress is captured there.
+
+Some explicit wiring remains, but six public yesterday endpoints disappear. If repeated resource setup starts drifting, extract a small common clock/catalog module. Do not introduce a global mode application object or move selection rules into a repository to eliminate a few constructor arguments.
+
+### Where this pattern stops
+
+Use another registry when a use case has genuinely interchangeable inputs and outputs, such as a separately exposed win count. A registry is not useful if its interface needs many optional methods, its results become bags of optional clue fields, or the controller needs business branches for every mode. Keep typed per-mode load and submit endpoints in those cases. A new mode with no daily answer need not implement yesterday at all: give that registry its own narrower supported-mode union and matching schema when that requirement appears.
+
+## 7. Client use cases and presentation
+
+Use the same separation in the browser. Svelte controllers own reactive state and interaction timing. Plain services own restoration, accepted-guess transitions, and statistics. Repositories own browser storage.
+
+Client-only use cases do not need server endpoints. The one-endpoint rule applies to remotely invoked operations, not local computations such as formatting share text.
+
+| Client use case          | Dependencies                                                  | Result                                    |
+| ------------------------ | ------------------------------------------------------------- | ----------------------------------------- |
+| Restore progress         | Saved snapshot, current time, initial mode clues              | Restored progress and phase               |
+| Record an accepted guess | Current progress, server result, small mode mapping functions | Next progress, including a win if correct |
+| Clear statistics         | A repository exposing only `clearStatistics`                  | Existing settings action completes        |
+| Build share text         | Mode label, guesses, streak                                   | Existing share text                       |
+
+### Progress transition example
+
+File: `src/lib/features/games/common/progress.ts`
+
+```ts
+export interface Progress<StoredGuess, Extra> {
+	guesses: StoredGuess[];
+	lastEvent: { event: 'won' | 'guessed'; date: string } | null;
+	streak: number;
+	stats: Array<number | null>;
+	extra: Extra;
+}
+```
+
+File: `src/lib/features/games/record-guess/service.ts`
+
+```ts
+import type { GuessResult } from '../contracts';
+import type { Progress } from '../common/progress';
+
+interface Dependencies<Result, StoredGuess, Extra> {
+	toStoredGuess: (result: Result) => StoredGuess;
+	updateExtra: (extra: Extra, result: Result) => Extra;
+}
+
+export class RecordGuessService<Result extends GuessResult, StoredGuess, Extra> {
+	constructor(private readonly deps: Dependencies<Result, StoredGuess, Extra>) {}
+
+	execute(current: Progress<StoredGuess, Extra>, result: Result): Progress<StoredGuess, Extra> {
+		const guesses = [this.deps.toStoredGuess(result), ...current.guesses];
+		const stats = [...current.stats];
+		if (result.correct) {
+			const bucket = guesses.length - 1;
+			stats[bucket] = (stats[bucket] ?? 0) + 1;
+		}
+		return {
+			guesses,
+			lastEvent: { event: result.correct ? 'won' : 'guessed', date: result.guessedAt },
+			streak: current.streak + (result.correct ? 1 : 0),
+			stats,
+			extra: this.deps.updateExtra(current.extra, result)
+		};
+	}
+}
+```
+
+The service records a confirmed result immediately. Animation is a presentation concern. This improves the current behavior where leaving during the victory timer can lose the statistics update. A restored win never goes through this service again.
+
+File: `src/lib/features/games/record-guess/cosmetic.ts`
+
+```ts
+import type { CosmeticFeedback } from '../cosmetic/contracts';
+import type { GuessResult } from '../contracts';
+import { RecordGuessService } from './service';
+
+type Result = CosmeticFeedback & GuessResult;
+type Extra = { usedBy: string | null };
+
+export function createRecordCosmeticGuessService() {
+	return new RecordGuessService<Result, Result, Extra>({
+		toStoredGuess: (result) => result,
+		updateExtra: (extra, result) => ({ usedBy: result.usedBy ?? extra.usedBy })
+	});
+}
+```
+
+Weapon 2 maps results to `{ name, correct }` and keeps clues/correct answer in extra state. Map keeps its nested response and revealed name. Warpaint stores clues in its responses. These are small mappings, not plugins implementing unrelated hooks.
+
+### Storage responsibility
+
+`repositories/progress.local-storage.ts` accepts an injected `Storage`-like object and an explicit prefix plus extra-field mapping. It reads existing keys, saves accepted results, and exposes separate clear/reset methods where needed. Each service/controller types its dependency to only the methods it calls.
+
+Keep storage access out of module initialization and SSR. Initialize browser state on mount, or use a browser-safe placeholder until then. Read legacy data before making reset writes. A failed network submission writes nothing, including no new stats key. Write statistics only on a confirmed win or an explicit clear operation.
+
+Saving several legacy keys is not an atomic transaction. Preserve their format and make writes synchronous once the response is accepted. Report storage failures separately from network failures; a win already accepted by the server must not be presented as an invitation to resubmit. Continue in memory and tell the player that progress may not survive a refresh. Do not claim durable exactly-once behavior.
+
+### Svelte submission controller
+
+File: `src/lib/features/games/submit-guess/client-controller.svelte.ts`
+
+The controller should expose one submission operation plus reactive pending/error/reveal state. Its implementation follows this sequence:
+
+1. Reject interaction while a request is pending or a win is already accepted.
+2. Call an injected `(input: GuessInput) => Promise<Result>` transport.
+3. Feed a successful response through `RecordGuessService.execute` once.
+4. Save the accepted progress immediately through the storage adapter.
+5. Update the community display once for a win. Do not also add a server-refreshed increment.
+6. Delay only visual reveal/dialog opening, respecting reduced motion.
+7. On failure, keep the selected input and show a recoverable inline error.
+
+Use a narrow `try/catch` around the remote request, then handle storage failure separately. Do not use one catch that labels every exception as a failed guess submission.
+
+A component owns the controller instance and cancels presentation timers on teardown. If an in-flight response arrives after navigation, save its accepted result with the captured mode/day context but do not open a dialog or mutate the unmounted view. Serialize submissions within that instance. Server-wide cross-tab deduplication is not available with the existing schema.
+
+### Restoration rules
+
+Extract the current rules into `restore-progress/service.ts` and test them independently:
+
+- A same-day win restores the completed view without another stats increment or automatic victory dialog.
+- A yesterday win preserves the streak while preparing today's guesses.
+- An older win resets the streak. Statistics remain across days.
+- The current implementation resets streak when the last event is `guessed`, including a same-day reload. Preserve that scoring rule unless separately changed as a game-rule decision.
+- Reset day-specific clues with the game that owns them. Fix stale Unusual series display as a consistency improvement, while retaining the clue threshold.
+- Test the existing mixed local/UTC date comparisons before changing them. Use explicit UTC day boundaries consistently once the expected outcomes are established.
+
+### Thin page and common presentation
 
 File: `src/routes/(app)/game-modes/cosmetic/+page.svelte`
 
 ```svelte
 <script lang="ts">
-	import CosmeticGame from '$lib/features/games/modes/cosmetic/client/CosmeticGame.svelte';
-	import { getCosmeticGame } from '$lib/features/games/modes/cosmetic/load-game/controller.remote';
-	import { getYesterdayCosmetic } from '$lib/features/games/modes/cosmetic/yesterday/controller.remote';
-	import { submitCosmeticGuess } from '$lib/features/games/modes/cosmetic/submit-guess/controller.remote';
+	import CosmeticGame from '$lib/features/games/ui/cosmetic/CosmeticGame.svelte';
+	import { getCosmeticGame } from '$lib/features/games/load-game/cosmetic.remote';
+	import { getYesterdayAnswer } from '$lib/features/games/get-yesterday/controller.remote';
+	import { submitCosmeticGuess } from '$lib/features/games/submit-guess/cosmetic.remote';
 
 	const game = getCosmeticGame();
-	const yesterday = getYesterdayCosmetic();
+	const yesterday = getYesterdayAnswer('cosmetic');
 </script>
 
 <CosmeticGame {game} {yesterday} submitGuess={submitCosmeticGuess} />
 ```
 
-`CosmeticGame` is the framework controller/view for this page. It owns query freshness, the initial loading state, mounting browser persistence, and passing values to existing visual components. Extract its markup from the current page before changing it. Implement the freshness rule above in its loading controller and test both direct SSR and client navigation.
+`CosmeticGame` handles query status, mounts the storage/controller dependencies, and renders the existing visuals. It does not implement comparison, streak, or hint-unlock rules. The same view can accept a fake promise-returning submit function in tests.
 
-A mode with route-level load errors can retain a thin `+page.ts` that awaits its remote query. A `+page.server.ts` may call the same application service directly when route-level authorization or server rendering requires it. Avoid fetching the application's own HTTP endpoints from server code.
+Refactor `GameShell` to accept presentation values and snippets rather than inspect guesses for a string name/image key. Keep the current card, spacing, typography, decoration, and content. A dialog snippet or explicit victory view model handles Map and Weapon 2 without a mode switch in the shell. Preserve their existing visual differences instead of forcing them through a different layout.
 
-## 7. Shared client use cases with mode-specific state
+Keep metadata plain. Labels, page paths, storage prefixes, icons, next-mode links, and new-mode dates belong in `mode-metadata.ts`. Build homepage progress summaries per view rather than instantiating `useStats` at module scope.
 
-Separate browser storage, progress rules, and Svelte reactivity.
+## 8. Loading, errors, and interaction improvements
 
-| Responsibility                                              | Owner                               |
-| ----------------------------------------------------------- | ----------------------------------- |
-| Read and write legacy storage keys                          | Progress repository                 |
-| Reconcile last event, UTC dates, streak, guesses            | `restore-progress.ts` service       |
-| Accept a successful server response                         | `accept-guess.ts` service           |
-| Commit delayed victory, statistics, revealed answer         | `complete-victory.ts` service       |
-| Pending state, timers, mount/unmount, query handles, toasts | Svelte controller                   |
-| Extra clues and conversion from response to stored guess    | Mode progress policy                |
-| Image reveals, hints, guesses, share presentation           | Mode components and pure presenters |
+These are planned improvements, not compatibility regressions to preserve.
 
-### 7.1 Progress models and a pure transition
+| Area             | Proposed behavior                                                                      | Acceptance check                                                             |
+| ---------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Initial loading  | Keep the page shell visible; delay a layout-matching skeleton briefly to avoid flicker | Slow load has no large layout jump; fast load has no flashing skeleton       |
+| Independent data | Load current game/options separately from yesterday's answer                           | A failed yesterday lookup does not block guessing                            |
+| Read failure     | Inline message beside the affected section with a retry button                         | Retry uses the query, preserves progress, and does not reload the whole page |
+| Guess pending    | Immediate busy feedback on input/shortlist; prevent duplicate submission               | Rapid Enter/click sends one request                                          |
+| Guess failure    | Keep input, show an inline explanation, allow deliberate retry                         | No local progress or statistics update on rejection                          |
+| Accepted win     | Save progress before presentation delay; disable further guesses                       | Navigating during the animation keeps the win                                |
+| Storage failure  | Keep the accepted result in memory and explain persistence failure                     | Do not send the guess again automatically                                    |
+| Reduced motion   | Apply a common policy to all modes' reveals and dialogs                                | No forced multi-second wait when reduced motion is enabled                   |
+| Accessibility    | Label errors, expose busy state, retain focus, restore focus after dialogs             | Keyboard and screen-reader flows remain usable                               |
+| Daily rollover   | Before the next submission on a stale day, refresh and restore the correct day's state | Old clues and guesses are not mixed into the next puzzle                     |
 
-File: `src/lib/features/games/player-progress/model.ts`
+Error text can improve. Avoid generic toasts as the only action feedback. Failed reads can retry automatically only where harmless; guess commands must not retry automatically because the server may already have incremented a counter.
 
-```ts
-import type { GuessResult } from '../contracts';
+### Remote-query behavior
 
-export interface PlayerProgress<StoredGuess, Extra> {
-	guesses: StoredGuess[];
-	lastEvent: { event: 'won' | 'guessed'; date: string } | null;
-	streak: number;
-	stats: number[];
-	extra: Extra;
-}
+- Keep current-game and yesterday queries independent. The cosmetic example combines options/current because options come from an in-memory catalog, not a second slow remote dependency. Split them if a future catalog actually needs independent loading.
+- Queries may lazily initialize a daily row, matching current GET behavior. Initialization must not record a game start or guess. Read refreshes never increment metrics/wins.
+- Scope handles to a page instance. Refresh cached daily data when returning to a mode, without blanking already loaded sections unnecessarily.
+- Use the installed `ready`, `current`, `loading`, `error`, and `refresh()` query APIs in framework controllers. Services have no query-handle dependency.
+- Keep current answers out of build-time prerendered data. Do not add long-lived public caching to today's puzzle.
+- Decide one owner for community-count updates. Initially use load count plus one local increment for a confirmed win; later reads replace the count rather than add it.
+- A server page load may call the same focused service directly for route-level rendering or authorization. It should not fetch the app's own HTTP endpoints.
 
-export interface ProgressPolicy<Result extends GuessResult, StoredGuess, Extra> {
-	toStoredGuess(result: Result): StoredGuess;
-	afterGuess(extra: Extra, result: Result): Extra;
-	afterVictory(extra: Extra, result: Result): Extra;
-}
-```
+### Rollover without corrupting progress
 
-File: `src/lib/features/games/player-progress/accept-guess.ts`
+Return a server-owned day identifier with current-game data when implementing the stale-day check. Keep it as UI/session metadata rather than rewriting stored guesses. A client clock is a prompt to refresh, not authority over the server's puzzle date.
 
-```ts
-import type { GuessResult } from '../contracts';
-import type { PlayerProgress, ProgressPolicy } from './model';
+On focus or before submitting after a suspected day change, refresh the current game and reconcile progress before enabling guesses. To close the race where the server changes day between refresh and submit, add an optional expected-day field to the command contract and have the service reject a mismatched day before evaluation or writes. The client then refreshes and asks the player to submit against the new puzzle. This is a focused interaction improvement to implement with tests; it is omitted from the baseline service example to keep that example about the architectural boundary.
 
-export function acceptGuess<Result extends GuessResult, StoredGuess, Extra>(
-	current: PlayerProgress<StoredGuess, Extra>,
-	result: Result,
-	policy: ProgressPolicy<Result, StoredGuess, Extra>
-): PlayerProgress<StoredGuess, Extra> {
-	return {
-		...current,
-		guesses: [policy.toStoredGuess(result), ...current.guesses],
-		lastEvent: {
-			event: result.correct ? 'won' : 'guessed',
-			date: result.guessedAt
-		},
-		extra: policy.afterGuess(current.extra, result)
-	};
-}
-```
+Keep stale responses associated with their captured day. Do not apply yesterday's delayed response to a newly initialized game. Preserve historical stats and do not silently discard an accepted win.
 
-File: `src/lib/features/games/player-progress/complete-victory.ts`
+## 9. Storage and new game modes
 
-```ts
-import type { GuessResult } from '../contracts';
-import type { PlayerProgress, ProgressPolicy } from './model';
+### Explicit repositories for the existing schema
 
-export function completeVictory<Result extends GuessResult, StoredGuess, Extra>(
-	current: PlayerProgress<StoredGuess, Extra>,
-	result: Result,
-	policy: ProgressPolicy<Result, StoredGuess, Extra>
-): PlayerProgress<StoredGuess, Extra> {
-	const stats = [...current.stats];
-	const index = current.guesses.length - 1;
-	stats[index] = (stats[index] ?? 0) + 1;
-	return {
-		...current,
-		streak: current.streak + 1,
-		stats,
-		extra: policy.afterVictory(current.extra, result)
-	};
-}
-```
-
-The controller calls `completeVictory` exactly once after a successful winning response and the configured delay. A restored same-day win does not pass through it again. Otherwise statistics and streaks would grow on each reload.
-
-File: `src/lib/features/games/modes/cosmetic/client/progress-policy.ts`
-
-```ts
-import type { ProgressPolicy } from '../../../player-progress/model';
-import type { CosmeticGuess } from '../contracts';
-
-export interface CosmeticProgress {
-	usedBy: string | null;
-}
-
-export const cosmeticProgressPolicy: ProgressPolicy<
-	CosmeticGuess,
-	CosmeticGuess,
-	CosmeticProgress
-> = {
-	toStoredGuess: (result) => result,
-	afterGuess: (extra, result) => ({ usedBy: result.usedBy ?? extra.usedBy }),
-	afterVictory: (extra) => extra
-};
-```
-
-Weapon 2's policy stores only `{ name, correct }`. It updates failed-guess clues immediately and winning clues plus `correctWeapon` after the reveal delay. Map's policy sets `todaysMapName` on victory. Warpaint needs no extra clue storage because its latest response contains the clues.
-
-### 7.2 Storage adapters
-
-File: `src/lib/features/games/player-progress/ports.ts`
-
-```ts
-import type { PlayerProgress } from './model';
-
-export interface ProgressRepository<StoredGuess, Extra> {
-	read(): PlayerProgress<StoredGuess, Extra>;
-	saveGuess(progress: PlayerProgress<StoredGuess, Extra>): void;
-	saveVictory(progress: PlayerProgress<StoredGuess, Extra>): void;
-}
-```
-
-`saveGuess` writes guesses, last event, and any immediately revealed mode fields. `saveVictory` writes streak, statistics, and victory-only fields. Separate writes preserve the current timing and avoid creating a `<prefix>_stats` key after a failed guess. Add explicit reset/clear operations when extracting restoration and settings.
-
-Construct repositories with a `Storage`-like dependency. Do not read global `localStorage` during module import or server rendering. `createCosmeticProgressRepository(storage)` uses the common legacy-key repository plus an extra-field codec for `cosmetic_used_by`.
-
-For the first implementation, keep the existing JSON shape and sparse histogram behavior, including serialized nulls for unused array buckets. Define decoding and storage-failure behavior with tests before adding recovery behavior. A new storage format or cross-tab synchronization is a separate change.
-
-### 7.3 Svelte controller boundary
-
-File: `src/lib/features/games/player-progress/controller.svelte.ts`
-
-The excerpt below shows submission orchestration. Initialization and the public stats-clear API are separate methods in the same controller, implemented from the current lifecycle and settings behavior.
-
-```ts
-import { acceptGuess } from './accept-guess';
-import { completeVictory } from './complete-victory';
-import type { PlayerProgress, ProgressPolicy } from './model';
-import type { ProgressRepository } from './ports';
-import type { GuessInput, GuessResult } from '../contracts';
-
-export function createGameSession<Result extends GuessResult, StoredGuess, Extra>(deps: {
-	initial: PlayerProgress<StoredGuess, Extra>;
-	initialPhase: 'guessing' | 'won';
-	initialCommunityWins: number;
-	submit: (input: GuessInput) => Promise<Result>;
-	repo: ProgressRepository<StoredGuess, Extra>;
-	policy: ProgressPolicy<Result, StoredGuess, Extra>;
-	victoryDelayMs: number;
-	schedule: (callback: () => void, delayMs: number) => () => void;
-	reportError: () => void;
-}) {
-	let progress = $state.raw(deps.initial);
-	let phase = $state<'guessing' | 'revealing-win' | 'won'>(deps.initialPhase);
-	let pending = $state(false);
-	let victoryOpen = $state(false);
-	let communityWins = $state(deps.initialCommunityWins);
-	let disposed = false;
-	let cancelVictory: (() => void) | undefined;
-
-	async function guess(value: string): Promise<Result | undefined> {
-		if (disposed || pending || phase !== 'guessing') return;
-		pending = true;
-		try {
-			const result = await deps.submit({
-				guess: value,
-				numberOfGuesses: progress.guesses.length + 1
-			});
-			if (disposed) return;
-
-			progress = acceptGuess(progress, result, deps.policy);
-			deps.repo.saveGuess(progress);
-
-			if (result.correct) {
-				phase = 'revealing-win';
-				cancelVictory = deps.schedule(() => {
-					if (disposed) return;
-					progress = completeVictory(progress, result, deps.policy);
-					deps.repo.saveVictory(progress);
-					communityWins += 1;
-					phase = 'won';
-					victoryOpen = true;
-				}, deps.victoryDelayMs);
-			}
-			return result;
-		} catch {
-			if (!disposed) deps.reportError();
-		} finally {
-			pending = false;
-		}
-	}
-
-	return {
-		get progress() {
-			return progress;
-		},
-		get phase() {
-			return phase;
-		},
-		get pending() {
-			return pending;
-		},
-		get communityWins() {
-			return communityWins;
-		},
-		get victoryOpen() {
-			return victoryOpen;
-		},
-		closeVictory() {
-			victoryOpen = false;
-		},
-		guess,
-		dispose() {
-			disposed = true;
-			cancelVictory?.();
-		}
-	};
-}
-```
-
-Create one controller per mounted game after restoring progress and resolving initial game data. Call `dispose` on teardown. The scheduler adapter uses `setTimeout` and returns a cancellation function. Tests inject a controllable scheduler.
-
-The controller's phase makes the winning-response lock explicit while retaining the existing reveal delay. The excerpt's teardown cancellation is a proposed lifecycle policy, not a claim about existing behavior: characterize navigation or reload during a pending request or victory delay before adopting it. Current pages can leave a timer that writes after navigation. Choose the compatibility behavior in phase 0 and keep that choice isolated from the pure transitions.
-
-Keep current visible error text per mode through `reportError`. Warpaint also consumes the return value to retain its inline error and pending shortlist button state.
-
-### 7.4 Restoration rules to extract
-
-`restore-progress.ts` receives a saved snapshot, current time, and mode-specific initial extra state. It returns restored progress, phase, and the precise writes needed by the repository.
-
-Preserve these cases:
-
-- No last event clears guesses, resets streak, and initializes the mode's clue state.
-- A same-day win restores the completed view without incrementing stats or reopening the victory dialog.
-- A yesterday win keeps the streak but clears today's guesses and the appropriate mode-specific state.
-- An older win resets the streak.
-- A last event of `guessed` resets the streak under the current implementation, including a same-day reload. Do not silently substitute a different streak definition.
-- Old guesses reset on a new day. Stats persist across days.
-- Preserve the different extra-state resets until characterized. For example, `unusual_series` is stored outside `useGameEngine` and does not currently have the same reset logic as Cosmetic's `usedBy`.
-
-The existing streak check mixes `dayjs(lastEvent.date)` with UTC calls. Test multiple browser time zones around midnight before replacing it with a supposedly equivalent date helper. Improving those edge cases is a separate behavior change.
-
-### 7.5 Presentation composition
-
-Move existing components first, preserving their markup and styles. Keep `Input`, hints, image showcases, and guess rows mode-specific where they already differ.
-
-Refactor `GameShell` to consume presentation values and snippets instead of assuming every guess has a string name and image key. Its proposed API is owned by `src/lib/features/games/presentation/GameShell.svelte`:
-
-```ts
-import type { Snippet } from 'svelte';
-
-interface Props {
-	title: string;
-	description: string;
-	guessCount: number;
-	streak: number;
-	loadingState: 'loading' | 'error' | 'success';
-	onOpenStats: () => void;
-	children: Snippet;
-	footer?: Snippet;
-	dialogs: Snippet;
-}
-```
-
-This is the component's script-interface excerpt, not replacement markup. Reuse the current card, header, loading skeleton, error link, seasonal decoration, and footer markup. The `dialogs` snippet lets a mode pass its correctly typed victory image and share payload without making the shell inspect guess fields.
-
-Map and Weapon 2 currently have slightly different shell markup. Preserve those details with a small explicit presentation variant or retain their wrapper until screenshot comparisons prove extraction is equivalent. Do not force them through a visually different shell merely to reduce file count.
-
-Separate mode metadata from player stores. `mode-metadata.ts` contains labels, route paths, storage prefixes, icons or icon keys, next-mode links, and existing new-mode date rules. The homepage constructs a progress summary controller per mode instead of calling `useStats` in a module-global registry.
-
-## 8. Storage and concurrency with the existing schema
-
-Keep one explicit adapter for each existing daily table:
-
-| Mode     | Prisma delegate   | Extra persisted data              |
+| Mode     | Prisma delegate   | Additional persisted fields       |
 | -------- | ----------------- | --------------------------------- |
 | Weapon   | `dailyWeapons`    | None                              |
 | Weapon 2 | `dailyWeaponsTwo` | None                              |
 | Map      | `dailyMaps`       | `startingPosX`, `startingPosY`    |
 | Cosmetic | `dailyCosmetics`  | `thumbnail`, `rotation`, `usedBy` |
 | Unusual  | `dailyUnusuals`   | `thumbnail`, `rotation`, `series` |
-| Warpaint | `dailyWarpaint`   | None; crop resolves from catalog  |
+| Warpaint | `dailyWarpaint`   | Crop remains catalog-backed       |
 
-Preserve `hasWon` independently from `DailyGameModeMetrics.wins`. Disabling metrics must not disable community win counts.
+Only `DailyWarpaint.selectedAt` is unique. Keep its no-op-update upsert and use the stored row returned by it. Never overwrite an existing answer or reset its counters during initialization.
 
-For Warpaint, preserve the unique-date `upsert` with a no-op update and use the row it returns. Never overwrite an existing answer or reset its wins during initialization.
+The other five tables allow duplicate dates. Initially preserve their `findFirst`, `create`, and date-scoped `updateMany` behavior. Do not invent `findUnique({ selectedAt })`, change the schema, or silently deduplicate old rows.
 
-For the other five modes, the schema permits multiple rows on one date. The extraction stage retains current `findFirst` and `updateMany` semantics. Do not add `findUnique({ selectedAt })`, a uniqueness migration, a new tie-breaker, or silent deduplication.
+If concurrent initialization needs hardening, a PostgreSQL transaction-scoped advisory lock keyed by mode/day can serialize cooperating writers without schema changes. Every writer must participate; an in-memory mutex is insufficient across Node processes. This is a separate storage change with multi-connection tests, not a generic repository abstraction or a prerequisite for extracting services. Existing duplicates still need an explicit policy.
 
-A schema-preserving concurrency improvement is possible after parity: a repository transaction can take a PostgreSQL transaction-scoped advisory lock for a stable mode/day key, re-read the daily row, and create only when absent. Every writer must use the same lock, including any retained legacy endpoint. An in-memory mutex is insufficient across Node processes. Existing duplicate rows still require an explicit policy; a lock does not repair them.
+Keep `hasWon` separate from metrics wins. Turning metrics off must not disable community counters. The anonymous schema has no durable per-player idempotency key, so neither DI nor remote functions can guarantee exactly-once server wins after a lost response.
 
-Keep that hardening as a separately reviewed change. If chosen, test simultaneous initialization with separate database clients and leave `schema.prisma` untouched. The main refactor must not claim stronger uniqueness guarantees than its repositories implement.
+### Adding a mode that fits daily guessing
 
-### Limits for future modes
+1. Define its result/model and selection/comparison functions.
+2. Choose a storage strategy compatible with the frozen schema.
+3. Wire a `SubmitGuessService` instance to the small dependencies it needs.
+4. Add a focused load service and a `GetYesterdayService` instance where applicable.
+5. Register it in uniform operations such as `getYesterdayAnswer(mode)`. Add a dedicated static endpoint where its contract or workflow needs one.
+6. Add its view, progress mappings, metadata, and share formatting.
+7. Run the common workflow tests, registry routing tests, and mode-rule tests.
 
-The architecture can support new behavior without a shared-engine rewrite. The frozen schema still limits new durable storage.
+The common services should not need new mode branches. Reusing the same implementation is useful; making every mode implement a giant interface is not.
 
-A new mode can use a deterministic UTC-date selection, readonly assets, and browser-local progress without a new table. It can record aggregate metrics because `DailyGameModeMetrics.gameMode` is a string. A new mode needing persisted multiplayer sessions, arbitrary per-player server state, or a new durable daily record requires a future schema decision or a separately approved storage system. Do not reuse an unrelated daily table or encode JSON into `name` to evade the constraint.
+### Adding something completely different
 
-## 9. Adding custom behavior and entirely new modes
+A timed sequence game can have `start-round`, `submit-sequence`, and `finish-round` use cases. An audio mode can have a `reveal-clip` use case with its own small clip-reader interface. Each remote action has a focused service. They can reuse UI, metrics, clocks, and storage conventions without using the daily-guess service.
 
-### A mode that fits the current workflow
+Use a query for readonly operations and a command for actions that consume an attempt or persist state. Do not add an `action` switch to the common guess payload. Do not invent these services until an actual mode needs them.
 
-For a new image-guess mode:
+### Schema limit
 
-1. Add a mode-owned contract, catalog adapter, selection rule, evaluation function, and public projection.
-2. Choose a supported daily storage strategy under section 8.
-3. Compose `resolveDaily` and `submitGuess` with those dependencies.
-4. Export static remote queries and a guess command.
-5. Supply a progress policy, persistence codec, and view.
-6. Add a thin page, metadata, sharing support, and dashboard labeling.
-7. Run the common daily-game contract suite plus the mode's clue tests.
+A new deterministic date-based mode can use readonly assets and local progress without a new table. Aggregate metrics can use a new mode ID because the stored `gameMode` field is a string.
 
-The common submit and progress services should remain unchanged.
+A new mode needing durable multiplayer sessions, per-player server progress, or a new persisted daily record requires a later schema/storage decision. The architecture makes it possible to add that dependency; it cannot make the current tables support arbitrary state. Do not overload an unrelated daily table or encode a new database into its `name` column.
 
-### A mode with an extra operation
+## 10. Other application features
 
-Suppose a future audio mode lets the user request another clip. Give that operation its own use case. Do not add `action?: 'guess' | 'clip' | 'skip'` to every guess payload.
+Apply the same use-case boundary to the rest of the app without manufacturing layers for simple UI.
 
-Proposed file: `src/lib/features/games/modes/audio/reveal-clip/service.ts`
+### Metrics and logs
 
-```ts
-export interface AudioClips {
-	getClip(segment: number): Promise<{ url: string; durationMs: number }>;
-}
+- `RecordGameGuessService` owns attempt normalization, enabled-setting checks, increments, and failure containment. Its repository interface exposes only reading that setting and upserting the relevant row.
+- `GetDashboardService` owns month selection and aggregation. Its repository reads rows for bounds; it cannot toggle logging or write guesses.
+- `SetMetricsLoggingService` writes the existing `AdminSettings` row with ID 1.
+- Page-view recording stays a separate internal use case. Currently `/patch-notes` invokes it; do not add site-wide tracking as a side effect of this refactor.
+- Selection logging uses the existing `Logs` table. Preserve event/message meaning, and handle rejected logging promises.
+- `ListAdminLogsService` owns limit/cursor normalization and the result page. Preserve descending ID order, exclusive `afterId`, default 30, maximum 100, `limit + 1` lookahead, and ISO timestamps.
 
-export function createRevealClipService(clips: AudioClips) {
-	return async function revealClip(input: { segment: number }) {
-		return clips.getClip(input.segment);
-	};
-}
-```
+Reuse the pure calculations in `src/lib/server/metricsUtils.ts`. Preserve starts at attempt 1, accepted guesses, wins, total guesses to win, month boundaries, and default-enabled behavior. Supply the captured submission day to the recording use case.
 
-This is a structural example, not a specification for a shipped mode. A real audio use case would own its reveal rules and server-selected puzzle identity. A readonly clip lookup is a query. An operation that consumes an attempt or persists progress is a command. Both use the same controller/service/repository boundaries.
+Internal metric writes and logging do not need public endpoints just to satisfy a folder convention.
 
-### A mode with a different workflow
+### Admin and notifications
 
-A timed sequence game may have `start-round`, `submit-sequence`, and `finish-round` use cases. It can share the clock, repository conventions, metrics service, shell, settings, and statistics presenter without using `submit-guess` or the daily-guess progress model.
+- Each protected query/command checks authorization at its controller boundary. A protected page does not automatically protect remote functions.
+- Controllers read cookies and use `getRequestEvent()` inside the callback. Never capture cookies/request events in singleton dependencies.
+- Preserve the `tf2dle_admin` cookie, seven-day lifetime, root path, strict SameSite, HTTP-only behavior, production secure flag, and cleanup of the old `/admin` cookie path.
+- Preserve disabled-admin 404s and unauthenticated redirects. Password/token verification services receive clock/signing dependencies instead of reading framework state.
+- Login/logout can remain thin route actions where that keeps progressive enhancement and redirects simple. Prefer remote functions for new interactive operations; do not rewrite a working form solely to remove an action file.
+- Move the four existing notification use cases as focused services with their own repository subsets. Preserve row ID, versions, levels, edit restrictions while enabled, disabled/missing fallbacks, and dismissal storage.
+- Root layout notification loading can call `GetPublicNotificationService` directly. Its repository does not need notification update methods.
 
-Do not invent a universal `GamePlugin` interface now. Require only the capabilities a particular use case consumes. Registration for navigation is separate from registration for guessing.
+### Preferences, sharing, and presentation
 
-## 10. Apply the same pattern to the rest of the application
+Keep colorblind cookies and the HTML transform, timer visibility, seasonal settings, muted patch-note notifications, theme behavior, and existing settings keys. Improve feedback where useful without changing what the setting means.
 
-### Metrics
+Share formatting stays pure and retains labels, links, grid order, and emoji output. Clipboard interaction can get better pending/error feedback. Keep patch-note content with its feature and UI primitives under `components/ui`; neither needs an artificial repository layer.
 
-Extract the static service into these use cases:
-
-| Target                                | Business responsibility                                                                | Repository responsibility               |
-| ------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------- |
-| `metrics/record-guess/service.ts`     | Normalize attempt number, respect enabled setting, derive increments, contain failures | Upsert existing daily mode metrics      |
-| `metrics/record-page-view/service.ts` | Respect enabled setting and preserve tracked path behavior                             | Upsert existing daily page metrics      |
-| `metrics/get-dashboard/service.ts`    | Resolve month selection and build dashboard aggregates                                 | Read game and page rows for date bounds |
-| `metrics/set-logging/service.ts`      | Change the configured logging state                                                    | Upsert `AdminSettings` row with ID 1    |
-
-Move the pure calculations in `src/lib/server/metricsUtils.ts` with minimal edits. Preserve attempt normalization, month boundaries, starts on attempt 1, guesses per accepted request, wins, total guesses to win, and default-enabled behavior.
-
-Currently page-view recording is called from `/patch-notes`. Do not introduce site-wide hook tracking while moving it. Remote-query refreshes must not count as new game starts or page views.
-
-The game-facing metrics adapter implements `GuessMetrics` and accepts the captured submission day. The dashboard, logging toggle, and gameplay all use the same metrics application services.
-
-### Admin sessions and logs
-
-- Extract password verification and session-token verification into services with injected time and signing dependencies.
-- Keep cookie reads/writes, redirects, and environment access in controllers and composition roots.
-- Preserve the `tf2dle_admin` cookie, its seven-day lifetime, root path, strict SameSite, HTTP-only behavior, production secure flag, and cleanup of the old `/admin` cookie path.
-- Preserve disabled-admin 404s, unauthenticated page redirects, and authentication checks on every protected operation.
-- Admin remote functions are standalone request entry points. Check authorization inside every protected query/command; a protected page load does not protect its remote functions.
-- Keep login/logout as thin actions initially to preserve form and redirect behavior. Remote `form` can replace an action later if its enhancement and validation behavior match.
-- Move log pagination into `admin-logs/list/service.ts` and a repository. Preserve descending ID order, exclusive `afterId`, default limit 30, maximum 100, `limit + 1` lookahead, cursor values, and ISO timestamps.
-
-An admin remote controller gets `getRequestEvent()` at the start of its callback, authenticates its cookies, then calls the service. Never capture the request event or cookies in a singleton.
-
-### Notifications
-
-Move the existing four notification use cases into the feature without rewriting their behavior. Preserve row ID, version increments, types, enable/disable behavior, edit restrictions while enabled, and the public disabled/missing fallbacks. Keep dismiss/version storage and existing banner markup.
-
-The root layout can call `get-public/service.ts` directly. Admin form actions can continue as controllers while their implementation delegates to feature services. Add remote commands only when migrating the associated UI together.
-
-### Preferences, sharing, patch notes, and theme
-
-- Move browser settings persistence into preference repositories. Keep existing keys and cookie behavior, including the root colorblind action and `hooks.server.ts` HTML transformation.
-- Keep timer visibility, reduced-motion behavior, seasonal opt-out, muted update notifications, theme behavior, and notification dismissal unchanged.
-- Move sharing to pure use cases/presenters. Preserve exact labels, emoji order, links, chronological grid order, and clipboard feedback. Use a mode-owned formatter for Weapon's extra grid instead of widening a shared guess union.
-- Keep patch-note data and rendering together. Standardize the folder spelling to `patch-notes` when references are migrated; avoid mixing content edits into the move.
-- Keep generic UI primitives under `components/ui`. They do not need service or repository wrappers.
-- Keep deployment, static assets, fallback pages, and data-generation tools working. Update imports and documented paths if a move affects them; they do not need artificial controller/service layers.
+Keep static assets, fallback pages, deployment, and Python dataset tools working. Update their paths only when necessary.
 
 ## 11. Migration sequence
 
-Each phase should be a reviewable change that keeps the application runnable. Start with compatibility tests, then migrate one complete mode before spreading the pattern.
+### Phase 0: Establish contracts and improvements
 
-### Phase 0: Capture behavior
+- Capture game-rule fixtures for all modes, existing storage payloads, and visual baselines for desktop/mobile.
+- Identify protected business behavior separately from allowed UX changes.
+- Write acceptance cases for partial loading, inline retry, duplicate submission, reduced motion, navigation during a win, and stale-day handling.
+- Capture time-zone, invalid-input, and old-row edge cases before changing their implementation.
 
-Deliverables:
+Exit: tests describe what must stay and what should improve. They do not freeze an inconvenient loading/error implementation as a requirement.
 
-- Add server characterization fixtures for all six modes using controlled catalogs, daily rows, dates, and randomness.
-- Record existing browser progress payloads for fresh, in-progress, won-today, won-yesterday, and old games.
-- Capture desktop/mobile screenshots and DOM interaction expectations for each mode's loading, guessing, hints, completed state, and dialogs.
-- Record exact error policies, timer delays, share strings, notification behavior, and admin redirects.
-- Characterize pending-request navigation, victory-delay navigation, midnight crossings, duplicate guesses, and storage failures before choosing any lifecycle changes.
+### Phase 1: Extract one focused server use case
 
-Exit criterion: the compatibility inventory is backed by fixtures and tests, including the differences called out above. Any behavior correction is explicitly identified as a follow-up rather than hidden in an extraction.
+Start with `submitCosmeticGuess`, not a whole Cosmetic application service.
 
-### Phase 1: Extract server dependencies behind existing endpoints
+- Introduce its service, consumer-owned repository interface, pure comparison/selection rules, and concrete adapter. Name server-only files `.server.ts` from the start.
+- Extract the small daily helper when the flow needs it.
+- Keep the current REST endpoint as a temporary controller over the same service.
+- Inject clock, item-based randomness, metrics, and logging. Test the service without framework/global mocks and keep numeric randomness confined to cases that need it.
 
-Deliverables:
+Exit: submission business behavior matches, with no schema change or new mode-wide object.
 
-- Create common contracts, clock/random ports, daily resolution, and submit orchestration.
-- Extract Cosmetic's pure rules, repository, and composition root.
-- Keep its existing REST controllers as adapters to the new services while its UI still uses REST.
-- Extract metrics and logging dependencies far enough that game services do not import static Prisma-backed services.
+### Phase 2: Complete the Cosmetic slice
 
-Exit criterion: old endpoints return equivalent normal-game results against the same database records; no schema changes. Service unit tests need no module mocking of Prisma, time, or global random functions.
+- Add the independent load service and its typed remote query.
+- Add the common `getYesterdayAnswer(mode)` query, validated mode schema, and server-only registry. Bind already extracted services as modes migrate; use narrow server-only adapters over unmigrated implementations temporarily rather than duplicating their rules. Replace those adapters in phase 3.
+- Add the remote submit command and migrate the page's transport.
+- Extract client restore/record progress services and storage mapping.
+- Keep the existing visuals while implementing loading/retry/submission improvements.
+- Replace the Cosmetic browser tests' REST interception with the new test seam.
 
-### Phase 2: Complete the Cosmetic vertical slice
+Exit: all three server operations have distinct service/dependency boundaries; the single yesterday query routes correctly without leaking one mode's data into another. Persisted progress restores and improved interactions pass their acceptance tests.
 
-Deliverables:
+### Phase 3: Reuse across modes
 
-- Add Standard Schema validation and remote controllers.
-- Extract the common client progress services and Cosmetic's storage adapter/policy.
-- Move the Cosmetic page body into its feature and inject the remote submit function.
-- Preserve the existing shell and markup while replacing the state wiring.
-- Update Cosmetic browser tests to exercise the new remote boundary.
+Migrate Unusual, Weapon, Map, Weapon 2, then Warpaint. This tests similar icon behavior, comparison grids, nested feedback, separate stored clues, and unique-date persistence in turn.
 
-Exit criterion: fresh loads, client navigation, returning to a cached query, hints at attempt 9, failures, persisted wins, streaks, and stats match. Existing localStorage values restore correctly.
+Reuse the common services where they fit. Replace temporary yesterday bindings with configured `GetYesterdayService` instances. Use a small dedicated service for a real workflow difference rather than adding hooks and flags to the common one. Keep catalog masking immutable so Weapon 2 does not mutate the common weapon dataset.
 
-### Phase 3: Prove that sharing handles different modes
+Exit: duplication is reduced in workflows and persistence handling, while each use case remains easy to read. Registries select implementations without business branches in controllers. No common core has accumulated a switch over every game mode.
 
-Migrate in this order:
+### Phase 4: Finish presentation and remaining features
 
-1. Unusual, to reuse the icon-game similarities while retaining its series storage and route-error behavior.
-2. Weapon, to exercise typed comparison feedback and its extra win-count response.
-3. Map, to prove the common client core does not require a string `name` or icon presentation.
-4. Weapon 2, to prove result-to-storage conversion and separate clue state work.
-5. Warpaint, to retain its unique persistence strategy, deterministic clues, shortlist interaction, and reduced-motion behavior.
+- Adapt the shell to values/snippets without altering the established layout.
+- Replace module-global progress stores in metadata with per-view controllers.
+- Move metrics, notifications, admin logs, authentication, sharing, and preferences into focused use cases.
+- Apply consistent loading/error behavior and accessible feedback across modes.
 
-Do not consolidate Cosmetic and Unusual into a generic icon-game class merely because the first two migrations look similar. Extract an additional helper only where the rules are truly identical and tests demonstrate it.
+Exit: existing routes, visuals, game rules, settings, auth, notifications, and metrics work; the documented interaction improvements are visible and tested.
 
-Exit criterion: all six pages use the same dependency pattern and shared lifecycle where applicable. No mode-specific branching has accumulated in the common submission/progress services.
+### Phase 5: Remove duplicate paths
 
-### Phase 4: Consolidate presentation and non-game features
+- Remove old REST endpoints when no browser, test, or documented caller needs them.
+- Remove old multi-method game services, duplicated page logic, obsolete composables, and unused DTOs.
+- Update test setup and docs. Update dataset producers only if their files moved.
+- Verify service import boundaries and the production remote-function build.
 
-Deliverables:
+Exit: one business implementation per use case, no schema/migration diff, no abandoned transport adapters, and all required checks pass.
 
-- Adapt the shell around values/snippets and compare screenshots before removing bespoke wrappers.
-- Replace stateful module-level game metadata with plain metadata and per-view summary controllers.
-- Migrate notifications, admin sessions, log listing, metrics dashboard, sharing, and preferences into feature-owned use cases.
-- Keep route actions where needed for current form behavior; use remote queries/commands for client-driven operations such as log pagination.
+### Rollback
 
-Exit criterion: routes, UI, settings, admin authorization, notification versioning, and metrics semantics match. No server mutable player/request state is shared across users.
+During migration, legacy HTTP and remote controllers call the same focused service. Switching a page back does not change answer selection or browser storage. Do not dual-submit a guess to compare implementations; both would mutate counters. Compare pure rule outputs and fixtures instead.
 
-### Phase 5: Remove the old paths
+## 12. Verification and test examples
 
-Deliverables:
+### Small-interface unit test
 
-- Remove legacy game endpoints after all browser consumers, tests, and documented callers have migrated.
-- Remove old game services, duplicate page handlers, global DTO buckets, and obsolete composables once nothing imports them.
-- Update Python dataset producer paths only if the datasets moved.
-- Update testing and architecture documentation.
-- Add a lightweight import-boundary check to CI for forbidden service imports. Use the existing toolchain or a small check rather than adding a DI framework.
-
-Exit criterion: there is one implementation of each use case, no old `/api/v1` fetches in game UI, no schema diff, all required checks pass, and the application build catches any browser import of server-only modules.
-
-### Rollback during migration
-
-Keep REST adapters and remote controllers calling the same services while a mode migrates. Switching a page back must not switch the daily-answer algorithm or storage keys. Never dual-submit a real guess to old and new implementations for comparison because both would increment wins and metrics.
-
-Compare pure evaluations with recorded fixtures. Once a mode is stable, remove its unused adapter rather than leaving two permanent transport paths.
-
-## 12. Test strategy and examples
-
-### Service tests
-
-Tests should prove business behavior with injected data. Avoid tests that merely assert one mock method forwards to another.
-
-File: `tests/unit/features/games/cosmetic-application.test.ts`
+File: `tests/unit/features/games/submit-cosmetic-guess.test.ts`
 
 ```ts
-import { describe, expect, it } from 'vitest';
-import { createCosmeticApplication } from '$lib/features/games/modes/cosmetic/server/application.server';
-import type { CosmeticDaily } from '$lib/features/games/modes/cosmetic/server/model';
-import type { GuessMetrics } from '$lib/features/games/submit-guess/ports';
+import { expect, it } from 'vitest';
+import { SubmitGuessService } from '$lib/features/games/submit-guess/service.server';
+import { compareCosmetic } from '$lib/features/games/submit-guess/cosmetic.server';
+import type { CosmeticDaily, CosmeticSelection } from '$lib/features/games/cosmetic/model.server';
 
-describe('cosmetic daily guessing', () => {
-	it('reveals the class on guess nine and counts only the winning guess', async () => {
-		let daily: CosmeticDaily | null = null;
-		const events: Parameters<GuessMetrics['record']>[0][] = [];
-		const app = createCosmeticApplication({
-			repo: {
-				async find() {
-					return daily;
-				},
-				async saveSelection(_day, selection) {
-					daily = { ...selection, hasWon: 0 };
-					return daily;
-				},
-				async incrementWins() {
-					if (!daily) throw new Error('Daily row missing');
-					daily = { ...daily, hasWon: daily.hasWon + 1 };
-				}
-			},
-			catalog: [
-				{ name: 'Team Captain', image: 'captain', usedBy: 'Soldier' },
-				{ name: 'Other Hat', image: 'other', usedBy: 'Scout' }
-			],
-			clock: { now: () => new Date('2026-10-18T12:00:00Z') },
-			randomIndex: () => 0,
-			formatTimestamp: (date) => date.toISOString(),
-			metrics: {
-				record: async (event) => {
-					events.push(event);
-				}
-			},
-			logSelection: () => {}
-		});
-
-		const early = await app.submitGuess({ guess: 'Other Hat', numberOfGuesses: 8 });
-		const ninth = await app.submitGuess({ guess: 'Other Hat', numberOfGuesses: 9 });
-		const win = await app.submitGuess({ guess: 'Team Captain', numberOfGuesses: 10 });
-
-		expect(early.ok && early.value.usedBy).toBeUndefined();
-		expect(ninth.ok && ninth.value.usedBy).toBe('Soldier');
-		expect(win.ok && win.value.correct).toBe(true);
-		expect((await app.loadGame()).current.numbersOfCorrectGuesses).toBe(1);
-		expect(events.map((event) => event.correct)).toEqual([false, false, true]);
-		expect(events.every((event) => event.day === '2026-10-18')).toBe(true);
+it('reveals the class at attempt nine and counts only a correct guess', async () => {
+	const selection: CosmeticSelection = {
+		name: 'Team Captain',
+		thumbnail: 'captain',
+		usedBy: 'Soldier',
+		rotation: 0
+	};
+	let daily: CosmeticDaily = { ...selection, hasWon: 0 };
+	const catalog = [
+		{ name: 'Team Captain', image: 'captain', usedBy: 'Soldier' },
+		{ name: 'Other Hat', image: 'other', usedBy: 'Scout' }
+	];
+	const outcomes: boolean[] = [];
+	const service = new SubmitGuessService({
+		repo: {
+			findDaily: async () => daily,
+			saveDaily: async (_day, value: CosmeticSelection) => (daily = { ...value, hasWon: 0 }),
+			incrementWins: async () => {
+				daily = { ...daily, hasWon: daily.hasWon + 1 };
+			}
+		},
+		choose: () => selection,
+		compare: (input, answer) => compareCosmetic(input, answer, catalog),
+		now: () => new Date('2026-10-18T12:00:00Z'),
+		formatTimestamp: (date) => date.toISOString(),
+		mode: 'cosmetic',
+		metrics: {
+			recordGuess: async (event) => {
+				outcomes.push(event.correct);
+			}
+		},
+		onSelected: () => {}
 	});
+
+	const early = await service.execute({ guess: 'Other Hat', numberOfGuesses: 8 });
+	const ninth = await service.execute({ guess: 'Other Hat', numberOfGuesses: 9 });
+	await service.execute({ guess: 'Team Captain', numberOfGuesses: 10 });
+
+	expect(early.ok && early.value.usedBy).toBeUndefined();
+	expect(ninth.ok && ninth.value.usedBy).toBe('Soldier');
+	expect(daily.hasWon).toBe(1);
+	expect(outcomes).toEqual([false, false, true]);
 });
 ```
 
-Add focused coverage for:
+There is no fake application object, Prisma mock, framework bootstrap, or global time mocking. A load-service test can supply just `findDaily` and `saveDaily`, and assert that public data excludes the answer and unrevealed clue.
 
-- Existing daily records bypass selection; missing records persist selection metadata; yesterday uses the previous UTC day.
-- Correct and incorrect results update the expected counters; failed evaluation does not record an accepted guess.
-- Metrics failures do not fail gameplay, and disabling metrics does not disable `hasWon` updates.
-- Weapon's exact comparison behavior and emitted numeric/string values. Its current DTO declares the release-year value as a string while the service returns a number; correct the type declaration to match observed payloads instead of changing the payload to fit the type.
-- Weapon 2's pool filtering, name masking, slice bounds, and initial attribute index. Extract masking without mutating the shared catalog.
-- Map's case-insensitive lookup, comparison ordering, and persisted origin bounds.
-- Cosmetic and Unusual clue thresholds and catalog-to-row fallbacks.
-- Warpaint's deterministic shortlist ordering and membership, elimination threshold, crop fallback, and invalid input.
+### Deterministic item selection
 
-### Client service and controller tests
+File: `tests/unit/features/games/select-cosmetic.test.ts`
 
-- Restore each saved progress fixture with an injected clock, including `weapon_2` keys and its reduced stored-guess shape.
-- Keep per-mode reset differences and time-zone edge cases explicit.
-- A rejected submission leaves guesses, last event, streak, and stats unchanged and clears pending state.
-- A successful response prepends one guess; a winning response commits one victory at the configured delay.
-- Restoring a won game does not increment stats again.
-- Ensure the common controller's winning-response guard and any teardown policy match the phase-0 decision.
-- Keep the Warpaint pending selection and inline retry behavior.
+```ts
+import { expect, it } from 'vitest';
+import type { GetRandomItem } from '$lib/common/random';
+import { getRandomItem } from '$lib/common/random.server';
+import { selectCosmetic } from '$lib/features/games/cosmetic/select-answer.server';
 
-### Repository tests with real PostgreSQL
+it('uses the injected selector for both the answer and quarter-turn rotation', () => {
+	const firstItem: GetRandomItem = (items) => items[0]!;
+	const catalog = [
+		{ name: 'First hat', image: 'first', usedBy: 'Scout' },
+		{ name: 'Second hat', image: 'second', usedBy: 'Soldier' }
+	];
+	expect(selectCosmetic(catalog, firstItem)).toEqual({
+		name: 'First hat',
+		thumbnail: 'first',
+		usedBy: 'Scout',
+		rotation: 0
+	});
+});
 
-Use the disposable database procedure in `docs/testing.md`. Mocked Prisma calls cannot prove date comparison or upsert behavior.
+it('rejects empty selection and accepts a single item without changing its identity', () => {
+	expect(() => getRandomItem([])).toThrow('Cannot select a random item from an empty list');
+	const item = { name: 'Only hat' };
+	expect(getRandomItem([item])).toBe(item);
+});
+```
 
-- Read/write each existing table with its required columns.
-- Confirm UTC date matching across time zones.
-- Preserve old answer rows and counters through service initialization.
-- Verify Warpaint concurrent initialization returns the same stored answer and does not reset counters.
-- Characterize duplicate-date legacy rows without deleting or rewriting them.
-- Verify metrics unique keys, settings row defaults, notification version rules, and log pagination.
+### Registry and server-boundary coverage
 
-If advisory-lock hardening is implemented later, add multi-connection concurrency tests in that change.
+- Exercise the one yesterday query with each of the six mode IDs. Verify correct service selection, string results, previous UTC dates, and missing-row selection using the right mode metadata.
+- Reject invalid IDs, including storage-only `weapon_2`, before touching a repository. Do not silently fall back to another mode.
+- Check that all supported modes are registered at compile time and that controller tests can substitute a registry of small `execute` fakes.
+- Test distinct query cache entries for different mode arguments and fresh date evaluation after UTC rollover. Never cache a date in a registered singleton.
+- Check that each registered service can be tested directly with its minimal repository fake, without importing the production registry.
+- Audit imports so server use cases, helpers, registries, schemas, and adapters use `.server.ts` or `$lib/server`. Client services import browser-safe contracts and remote stubs only.
+- Use a build fixture to prove an accidental client import of a `.server.ts` service or registry fails, while the corresponding `.remote.ts` import succeeds. Remove the deliberate failing import from the normal build.
 
-### Remote/controller tests
+### Business coverage
 
-Test input validation, expected error mapping, result serialization, and authorization through SvelteKit. Do not unit-test services through remote wrappers.
+- Existing daily records bypass selection; missing records preserve mode-specific metadata; yesterday uses the previous UTC day.
+- Only correct accepted guesses increment community counters. Invalid/rejected guesses do not count as accepted metrics.
+- Disabled/failing metrics do not break gameplay or disable `hasWon` updates.
+- Weapon comparisons retain their order-sensitive behavior. Fix type declarations to match runtime values, such as numeric release years, instead of changing game data to fit an inaccurate type.
+- Weapon 2 retains pool filtering, clue slices, initial index, and masking without catalog mutation.
+- Map retains case-insensitive lookup, feedback, and crop-origin bounds.
+- Cosmetic/Unusual retain threshold and stored-value fallback behavior.
+- Warpaint retains shortlist seed, order, membership, elimination threshold, and crop fallback.
 
-For ordinary client-controller tests, inject a plain promise-returning transport. The tests do not need to know SvelteKit's generated remote URL or wire encoding.
+### Client coverage
 
-For browser integration tests, replace existing `/api/v1` interception with seeded disposable database fixtures and deterministic catalogs/time where needed. Add a test-only composition seam for failure scenarios, enabled only by the test build configuration. It must not be a query parameter or production-accessible test endpoint. Preserve at least one real remote round trip per mode and all protected admin operations.
+- Restore real legacy snapshots, especially `weapon_2` keys and guesses without timestamps.
+- Preserve streak/statistics rules and reset only the appropriate day's clues.
+- Failed submissions keep input and make no progress writes.
+- Accepted wins persist before animations, are counted once per accepted response, and restore without another increment.
+- Duplicate input is blocked while pending or after a winning response.
+- Storage failures do not masquerade as rejected guesses or trigger command retries.
+- Navigation, reduced motion, day rollover, and stale responses have explicit tests.
 
-SvelteKit can batch queries and serialize remote responses differently from ordinary JSON. Do not fabricate a `Response.json(oldDto)` at a guessed remote URL and assume that tests the new transport.
+### Real repository and remote coverage
 
-### Browser parity checks
+Use the disposable PostgreSQL setup in `docs/testing.md`. Verify date matching, required columns, historical rows, Warpaint upsert concurrency, legacy duplicate-date behavior, metrics unique keys, notification versions, and log cursors. Do not mutate or clean production data for characterization.
 
-Retain the scenarios in `tests/integration/game-modes.test.ts`, `weapon.test.ts`, `warpaint.test.ts`, `settings.test.ts`, `timer.test.ts`, `admin.test.ts`, and `home.test.ts` while changing their setup seams.
+Test remote validation, serialization, and admin authorization through SvelteKit. For service/controller unit tests, inject plain functions. For browser integration tests, use seeded disposable data and test-build-only dependency substitutions where failure injection is necessary. Keep at least one real remote round trip per mode. Do not expose test hooks via production query parameters.
 
-Cover direct loads and client navigation, stale query revisits, keyboard selection, duplicate-option filtering, revealed hints, loading and error paths, wins, dialogs, share text, homepage solved summaries, settings, accessibility attributes, reduced motion, and mobile layouts. Use deterministic local image fixtures for screenshots where CDN rendering would make comparisons unstable.
+The existing REST interceptors in `tests/integration/game-modes.test.ts`, `weapon.test.ts`, and `warpaint.test.ts` must migrate. Do not fabricate old JSON responses at guessed remote URLs; SvelteKit's encoding and batching differ.
 
-### Implementation checks
+### Visual and interaction checks
 
-Run the following during implementation, after configuring the disposable test environment documented in `docs/testing.md`:
+Retain coverage from home, game modes, settings, timer, and admin tests. Compare successful/complete states against the existing UI. For loading/error states, assert the intended improvement rather than pixel-matching the old problem.
+
+Check direct SSR loads, client navigation, cached query revisits, keyboard selection, hint displays, sharing, dialog focus, notifications, and mobile layouts. Use local deterministic images where CDN assets would make screenshots unstable.
+
+### Commands during implementation
+
+After configuring the disposable integration environment:
 
 ```sh
 pnpm check
@@ -1350,28 +1330,39 @@ pnpm build
 pnpm lint
 ```
 
-Run Python tests from `scripts/` if dataset producers or their paths change:
+If dataset producer paths change, run from `scripts/`:
 
 ```sh
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-Build verification matters because production SvelteKit enforces server-only boundaries and remote-function transformation. Unit tests alone do not.
+The build verifies server-only imports and remote transformations that unit tests cannot fully check.
+
+### Keeping the two plan formats aligned
+
+Edit this Markdown file, then run the adjacent renderer. The renderer uses a pinned Markdown parser and embeds the rendered content into a standalone HTML page. It does not fetch content at read time or require the application server. Use `--check` to verify that the HTML is current.
+
+```sh
+uv run --script docs/plans/render-use-case-refactor.py
+uv run --script docs/plans/render-use-case-refactor.py --check
+```
 
 ## 13. Completion criteria
 
-The refactor is complete when:
-
-- Every existing page route and visual state still works with the same UI and behavior.
-- All six game modes use feature-owned controllers, injected application services, and explicit storage adapters.
-- Daily lookup, accepted-guess orchestration, progress transitions, and statistics are shared where their behavior is shared.
-- Custom clues and presentation remain typed and owned by each mode.
-- The examples' small generic services contain no switch on mode ID.
-- Remote functions replace browser game REST calls, with tested loading, cache, validation, and error behavior.
-- Services can be unit-tested without booting SvelteKit or mocking module-global Prisma instances.
-- Existing localStorage records, selected answers, counters, metrics, notifications, and admin sessions remain usable.
+- Uniform operations use one validated endpoint and a use-case-specific registry; differing load/submit contracts keep typed per-mode endpoints.
+- Yesterday's answer uses `getYesterdayAnswer(mode)` for all six modes, with one common service implementation and configured dependencies.
+- No per-mode object owns loading, guessing, yesterday, and unrelated operations together.
+- Dependency interfaces belong to their consumers and expose only the needed methods.
+- Compatible modes reuse service implementations and small helpers without a plugin framework or mode-switch-heavy core.
+- Mode-specific rules stay typed and easy to find within their use cases.
+- Existing page routes and visual design remain, with documented loading/error/interaction improvements.
+- Existing game rules, storage records, answers, statistics, settings, metrics, notification behavior, and admin access remain valid.
+- Services can be unit-tested with small object-literal fakes instead of module-global mocks.
+- Every server-only implementation has an enforced `.server.ts` or `$lib/server` boundary; remote stubs and browser-safe contracts remain importable by clients.
+- Reusable folders/modules use `common`; answer selection consumes `getRandomItem(items)` instead of random indices.
+- Remote queries/commands replace browser game REST calls, and caches/rollover do not mix days.
 - Prisma schema and migration files have no changes.
-- Old duplicate implementations and unused transport adapters are removed.
-- The full implementation checks pass.
+- Old duplicated business implementations and temporary endpoints are removed.
+- Required checks pass.
 
-The first useful implementation milestone is the complete Cosmetic slice. It will test the proposed boundaries against real clue storage, daily persistence, remote transport, and existing UI before the same pattern is applied to the other modes.
+Start with the submit-Cosmetic-guess use case, then its independent load service and a binding in the common yesterday query. That proves both typed per-mode endpoints and registry-based operations before spreading them across the codebase.

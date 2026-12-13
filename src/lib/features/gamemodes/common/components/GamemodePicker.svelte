@@ -14,11 +14,13 @@
 	const enabledGamemodes = $derived(gameModes.filter((g) => !g.disabled));
 	let gamemodeStatuses = $state<Record<string, GamemodeStatus>>({});
 	let statusesReady = $state(false);
+	let today = $state('');
 	const completedCount = $derived(
 		Object.values(gamemodeStatuses).filter((status) => status.state === 'completed').length
 	);
 
 	onMount(() => {
+		today = new Date().toISOString().slice(0, 10);
 		gamemodeStatuses = Object.fromEntries(
 			enabledGamemodes.map((gameMode) => [gameMode.id, getGamemodeStatus(gameMode.id)])
 		);
@@ -26,6 +28,7 @@
 	});
 
 	function getGamemodeStatus(id: string): GamemodeStatus {
+		try {
 		const guesses = parseJson<unknown[]>(localStorage.getItem(`${id}_guesses`), []);
 		const lastEvent = parseJson<{ event: string; date: string } | null>(
 			localStorage.getItem(`${id}_last_event`),
@@ -43,6 +46,7 @@
 		}
 
 		return { state: 'not-started' };
+		} catch { return { state: 'not-started' }; }
 	}
 
 	function parseJson<T>(value: string | null, fallback: T): T {
@@ -118,7 +122,7 @@
 									{status.guesses === 1 ? 'guess' : 'guesses'}<span class="sr-only">{' today'}</span
 									>
 								</span>
-							{:else if gamemode.new}
+							{:else if gamemode.newUntil && today && today < gamemode.newUntil}
 								<span
 									class="rounded-full bg-primary/15 px-2 py-1 text-[10px] font-semibold text-primary sm:text-xs"
 									>New</span

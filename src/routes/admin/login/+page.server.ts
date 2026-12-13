@@ -4,7 +4,7 @@ import {
 	isAdminEnabled,
 	isValidAdminPassword,
 	setAdminSessionCookie
-} from '#lib/server/adminAuth.ts';
+} from '#lib/features/admin-session/controller.server.ts';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 

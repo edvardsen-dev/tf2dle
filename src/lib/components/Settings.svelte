@@ -4,7 +4,8 @@
 	import { buttonVariants } from './ui/button/index.ts';
 	import ColorblindModeToggler from './ColorblindModeToggler.svelte';
 	import Button from './ui/button/button.svelte';
-	import { type UseStats } from '#lib/composables/useStats.ts';
+	import { ClearStatisticsService } from '#lib/features/games/clear-statistics/service.ts';
+	import { LocalProgressRepository } from '#lib/features/games/repositories/progress.local-storage.ts';
 	import { toast } from 'svelte-sonner';
 	import { openSettings } from '#lib/stores/settings.ts';
 	import { gameModes } from '#lib/features/gamemodes/common/gamemodes.ts';
@@ -16,18 +17,24 @@
 	// Bits UI actions leave closing to us, so track the active confirmation.
 	let resetTarget = $state<string | null>(null);
 
-	function clearStat(gamemode: string, stat: UseStats) {
-		stat.clearStats();
-		resetTarget = null;
-		toast.success(`Stats related to the ${gamemode} game mode have been deleted!`);
+	function clearStat(gamemode: string, prefix: string) {
+		try {
+			new ClearStatisticsService(new LocalProgressRepository(localStorage, prefix, {})).execute();
+			window.dispatchEvent(new CustomEvent('game-statistics-cleared', { detail: prefix }));
+			resetTarget = null;
+			toast.success(`Stats related to the ${gamemode} game mode have been deleted!`);
+		} catch { toast.error('Could not clear saved statistics. Please try again.'); }
 	}
 
 	function clearAllStats() {
-		gameModes.forEach((gamemode) => {
-			gamemode.stats.clearStats();
-		});
-		resetTarget = null;
-		toast.success('All stats have been deleted!');
+		try {
+			gameModes.forEach((gamemode) => {
+				new ClearStatisticsService(new LocalProgressRepository(localStorage, gamemode.prefix, {})).execute();
+				window.dispatchEvent(new CustomEvent('game-statistics-cleared', { detail: gamemode.prefix }));
+			});
+			resetTarget = null;
+			toast.success('All stats have been deleted!');
+		} catch { toast.error('Some statistics could not be cleared. Please try again.'); }
 	}
 </script>
 
@@ -111,7 +118,7 @@
 									</AlertDialog.Header>
 									<AlertDialog.Footer>
 										<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-										<AlertDialog.Action onclick={() => clearStat(lowerCaseName, gamemode.stats)}
+										<AlertDialog.Action onclick={() => clearStat(lowerCaseName, gamemode.prefix)}
 											>Clear stats</AlertDialog.Action
 										>
 									</AlertDialog.Footer>

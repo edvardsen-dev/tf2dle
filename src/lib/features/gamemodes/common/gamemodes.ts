@@ -1,59 +1,18 @@
-import { Axe, GraduationCap, Map, Sparkles, Sword } from '@lucide/svelte';
-import { useStats } from '#lib/composables/useStats.ts';
-import dayjs from '#lib/configs/dayjsConfig.ts';
-import { details as warpaintDetails } from '../warpaint/warpaint.config';
-import type { Gamemode } from './types';
+import { modeMetadata } from '#lib/features/games/mode-metadata.ts';
+import type { GameModeId } from '#lib/features/games/contracts.ts';
 
-export const gameModes: Gamemode[] = [
-	{
-		id: 'weapon',
-		name: 'Weapon',
-		href: '/weapon',
-		description: 'Guess the correct weapon based on hints',
-		icon: Axe,
-		disabled: false,
-		new: false,
-		stats: useStats('weapon')
-	},
-	{
-		id: 'weapon_2',
-		name: 'Weapon 2',
-		href: '/weapon-2',
-		description: 'Guess the correct weapon based on weapon attributes',
-		icon: Sword,
-		disabled: false,
-		new: dayjs.utc().isBefore(dayjs.utc('2024-12-01'), 'day'),
-		stats: useStats('weapon_2')
-	},
-	{
-		id: 'map',
-		name: 'Map',
-		href: '/map',
-		description: 'Guess the correct map',
-		icon: Map,
-		disabled: false,
-		new: false,
-		stats: useStats('map')
-	},
-	{
-		id: 'cosmetic',
-		name: 'Cosmetic',
-		href: '/cosmetic',
-		description: 'Guess the correct cosmetic',
-		icon: GraduationCap,
-		disabled: false,
-		new: false,
-		stats: useStats('cosmetic')
-	},
-	{
-		id: 'unusual',
-		name: 'Unusual',
-		href: '/unusual',
-		description: 'Guess the correct unusual effect',
-		icon: Sparkles,
-		disabled: false,
-		new: dayjs.utc().isBefore(dayjs.utc('2024-08-01'), 'day'),
-		stats: useStats('unusual')
-	},
-	warpaintDetails
-];
+const introductions: Partial<Record<GameModeId, string>> = {
+	'weapon-2': '2024-12-01', unusual: '2024-08-01', warpaint: '2026-12-31'
+};
+const descriptions: Record<GameModeId, string> = {
+	weapon: 'Guess the correct weapon based on hints',
+	'weapon-2': 'Guess the correct weapon based on weapon attributes',
+	map: 'Guess the correct map', cosmetic: 'Guess the correct cosmetic',
+	unusual: 'Guess the correct unusual effect', warpaint: 'Identify the warpaint from expanding image clues'
+};
+
+export const gameModes = (Object.keys(modeMetadata) as GameModeId[]).map(mode => ({
+	...modeMetadata[mode], mode, id: modeMetadata[mode].prefix, href: `/${mode}`,
+	description: descriptions[mode], disabled: false,
+	newUntil: introductions[mode]
+}));

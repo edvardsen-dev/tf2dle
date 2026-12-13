@@ -1,242 +1,199 @@
-import test, { expect, type Page } from '@playwright/test';
-import type {
-	CosmeticGuessResponse,
-	CurrentCosmeticDto,
-	CurrentUnusualDto,
-	MapGuessResponse,
-	SelectedMapDto,
-	UnusualGuessResponse,
-	WeaponTwoGuessResponse,
-	WeaponTwoResponse
-} from '#lib/dtos.ts';
-import type {
-	CurrentWarpaint,
-	WarpaintGuessResponse
-} from '#lib/features/gamemodes/warpaint/types.ts';
-
-const guessedAt = '2026-10-10T12:00:00.000Z';
-const modes = [
-	{
-		mode: 'weapon-2',
-		storage: 'weapon_2',
-		title: 'Weapon 2',
-		name: 'Scattergun',
-		list: 'weapons',
-		items: ['Scattergun'],
-		today: {
-			weapon: {
-				numberOfTotalAttributes: 1,
-				attributes: [{ text: 'Test weapon clue', variant: 'positive' }]
-			},
-			numberOfCorrectGuesses: 7
-		} satisfies WeaponTwoResponse,
-		guess: {
-			name: 'Scattergun',
-			correct: true,
-			guessedAt,
-			attributes: [{ text: 'Test weapon clue', variant: 'positive' }]
-		} satisfies WeaponTwoGuessResponse
-	},
-	{
-		mode: 'map',
-		storage: 'map',
-		title: 'Map',
-		name: 'Badlands',
-		list: 'maps',
-		items: [{ name: 'Badlands', thumbnail: 'test-map' }],
-		today: {
-			image: { url: 'test-map', startingPos: { x: 50, y: 50 } },
-			correctGuesses: 7
-		} satisfies SelectedMapDto,
-		guess: {
-			correct: true,
-			guessedAt,
-			thumbnail: 'test-map',
-			name: { status: 'correct', value: 'Badlands' },
-			gameModes: { status: 'correct', value: ['Control Point'] },
-			releaseDate: { status: 'correct', value: 2008 }
-		} satisfies MapGuessResponse
-	},
-	{
-		mode: 'cosmetic',
-		storage: 'cosmetic',
-		title: 'Cosmetic',
-		name: 'Team Captain',
-		list: 'cosmetics',
-		items: [{ name: 'Team Captain', thumbnail: 'test-cosmetic' }],
-		today: {
-			cosmetic: { thumbnail: 'test-cosmetic', rotation: 0 },
-			numbersOfCorrectGuesses: 7
-		} satisfies CurrentCosmeticDto,
-		guess: {
-			name: 'Team Captain',
-			thumbnail: 'test-cosmetic',
-			correct: true,
-			guessedAt,
-			usedBy: 'All classes'
-		} satisfies CosmeticGuessResponse
-	},
-	{
-		mode: 'unusual',
-		storage: 'unusual',
-		title: 'Unusuals',
-		name: 'Burning Flames',
-		list: 'unusuals',
-		items: [{ name: 'Burning Flames', thumbnail: 'test-unusual' }],
-		today: {
-			unusual: { thumbnail: 'test-unusual', rotation: 0 },
-			numberOfCorrectGuesses: 7
-		} satisfies CurrentUnusualDto,
-		guess: {
-			name: 'Burning Flames',
-			thumbnail: 'test-unusual',
-			correct: true,
-			guessedAt,
-			series: 'Original'
-		} satisfies UnusualGuessResponse
-	},
-	{
-		mode: 'warpaint',
-		storage: 'warpaint',
-		title: 'Warpaint',
-		name: 'Anodized Aloha',
-		list: 'warpaints',
-		items: [{ name: 'Anodized Aloha', thumbnail: '7595369081124629595' }],
-		today: {
-			warpaint: {
-				thumbnail: '7595369081124629595',
-				crop: { x: 0.32, y: 0.29, width: 0.18, height: 0.18 }
-			},
-			numberOfCorrectGuesses: 7
-		} satisfies CurrentWarpaint,
-		guess: {
-			name: 'Anodized Aloha',
-			thumbnail: '7595369081124629595',
-			correct: true,
-			guessedAt,
-			feedback: {
-				collection: { value: 'Jungle Jackpot Collection', status: 'correct' },
-				grade: { value: 'Mercenary', status: 'correct' }
-			}
-		} satisfies WarpaintGuessResponse
-	}
-];
-
-async function mockMode(page: Page, fixture: (typeof modes)[number], failure?: 'load' | 'guess') {
-	await page.clock.install({ time: new Date(guessedAt) });
-	await page.clock.setFixedTime(new Date(guessedAt));
-	await page.route(`**/api/v1/${fixture.list}`, (route) => route.fulfill({ json: fixture.items }));
-	await page.route(`**/api/v1/game-modes/${fixture.mode}/yesterday`, (route) =>
-		route.fulfill({ json: 'Yesterday test answer' })
-	);
-	await page.route(`**/api/v1/game-modes/${fixture.mode}`, (route) => {
-		const isGuess = route.request().method() === 'POST';
-		if ((failure === 'load' && !isGuess) || (failure === 'guess' && isGuess)) {
-			return route.fulfill({ status: 500, json: { message: 'Deterministic API failure' } });
-		}
-		return route.fulfill({ json: isGuess ? fixture.guess : fixture.today });
-	});
-	// Client navigation makes universal-load fetches interceptable instead of using SSR's database.
-	await page.goto('/');
-	await page.locator(`a[href="/game-modes/${fixture.mode}"]`).click();
-}
+import {
+	test,
+	expect,
+	modes,
+	openMode,
+	submitGuess,
+	progress,
+	isCommand,
+	isRemote,
+	dailyTable
+} from './helpers';
 
 for (const fixture of modes) {
-	test(`${fixture.mode} renders and accepts a keyboard guess, then persists the win`, async ({
-		page
+	test(`${fixture.mode} accepts a real remote keyboard guess and restores its win`, async ({
+		page,
+		db,
+		today
 	}) => {
-		await mockMode(page, fixture);
-		await expect(page.getByRole('heading', { name: fixture.title, exact: true })).toBeVisible();
-		const input = page.getByRole('combobox', { name: 'Enter your guess' });
-		await expect(input).toBeVisible();
-		await input.fill(fixture.name);
-		await expect(page.getByRole('option', { name: fixture.name })).toHaveAttribute(
-			'aria-selected',
-			'true'
-		);
-		const request = page.waitForRequest(
-			(request) =>
-				request.method() === 'POST' && request.url().endsWith(`/api/v1/game-modes/${fixture.mode}`)
-		);
-		await input.press('Enter');
-		expect((await request).postDataJSON()).toEqual({ guess: fixture.name, numberOfGuesses: 1 });
+		await openMode(page, fixture, true);
+		await submitGuess(page, fixture.name);
 		await expect(page.getByTestId('dialog')).toBeVisible();
 		await expect(page.getByTestId('dialog').getByText(fixture.name, { exact: true })).toBeVisible();
 		await page.getByRole('button', { name: 'Close', exact: true }).click();
-		await page.clock.runFor(250);
-		await expect(page.getByTestId('dialog')).not.toBeVisible();
 		await expect(page.getByTestId('completed-message')).toBeVisible();
 		await expect(page.getByTestId('completed-message').getByTestId('share-result')).toBeVisible();
-		expect(
-			await page.evaluate((key) => localStorage.getItem(key), `${fixture.storage}_stats`)
-		).toBe('[1]');
+		expect((await progress(page, fixture.storage))[`${fixture.storage}_stats`]).toBe('[1]');
+		await expect
+			.poll(
+				async () =>
+					(await dailyTable(db, fixture.mode).findFirst({ where: { selectedAt: today } }))?.hasWon
+			)
+			.toBe(8);
 		await page.getByRole('link', { name: 'logo', exact: true }).click();
 		const link = page.locator(`a[href="/game-modes/${fixture.mode}"]`);
 		await expect(link).toContainText('Solved in 1');
 		await link.click();
 		await expect(page.getByTestId('completed-message')).toBeVisible();
-		await expect(input).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId('completed-message')).toBeVisible();
+		await expect(page.getByRole('combobox')).toHaveCount(0);
+		expect((await progress(page, fixture.storage))[`${fixture.storage}_stats`]).toBe('[1]');
+		expect(
+			(await dailyTable(db, fixture.mode).findFirst({ where: { selectedAt: today } }))?.hasWon
+		).toBe(8);
 	});
 
-	test(`${fixture.mode} reports a failed guess without recording a win and allows retry`, async ({
-		page
+	test(`${fixture.mode} blocks duplicate pending guesses and saves a win before visual delay`, async ({
+		page,
+		db,
+		today
 	}) => {
-		await mockMode(page, fixture, 'guess');
+		await openMode(page, fixture);
+		await page.clock.install();
+		await page.clock.pauseAt(new Date());
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let commands = 0;
+		await page.route(
+			(url) => url.pathname.startsWith('/_app/remote/'),
+			async (route) => {
+				if (!isCommand(route.request())) return route.continue();
+				commands++;
+				await held;
+				await route.continue();
+			}
+		);
+		const before = await progress(page, fixture.storage);
+		const input = page.getByRole('combobox', { name: 'Enter your guess' });
+		await input.fill(fixture.name);
+		const sent = page.waitForRequest(isCommand);
+		await input.press('Enter');
+		await sent;
+		try {
+			await expect(input).toHaveAttribute('aria-busy', 'true');
+			await input.press('Enter');
+			await page.clock.runFor(200);
+			expect(commands).toBe(1);
+			expect(await progress(page, fixture.storage)).toEqual(before);
+			expect(
+				(await dailyTable(db, fixture.mode).findFirst({ where: { selectedAt: today } }))?.hasWon
+			).toBe(7);
+		} finally {
+			release();
+		}
+		// Keep the presentation clock paused while the real command completes.
+		await expect
+			.poll(async () => (await progress(page, fixture.storage))[`${fixture.storage}_stats`])
+			.toBe('[1]');
+		await expect(page.getByTestId('dialog')).not.toBeVisible();
+		await input.press('Enter');
+		expect(commands).toBe(1);
+		expect(
+			JSON.parse((await progress(page, fixture.storage))[`${fixture.storage}_last_event`]).event
+		).toBe('won');
+		await page.reload();
+		await page.clock.resume();
+		await expect(page.getByTestId('completed-message')).toBeVisible();
+		expect(commands).toBe(1);
+		expect((await progress(page, fixture.storage))[`${fixture.storage}_stats`]).toBe('[1]');
+	});
+
+	test(`${fixture.mode} preserves progress on transport failure and retries through the real command`, async ({
+		page,
+		db,
+		today
+	}) => {
+		await openMode(page, fixture);
+		const before = await progress(page, fixture.storage);
+		await page.route(
+			(url) => url.pathname.startsWith('/_app/remote/'),
+			(route) => (isCommand(route.request()) ? route.abort('failed') : route.continue())
+		);
 		const input = page.getByRole('combobox', { name: 'Enter your guess' });
 		await input.fill(fixture.name);
 		await input.press('Enter');
-		await expect(page.getByText(/Could not validate your guess, please try again/)).toBeVisible();
+		await expect(
+			page.getByText(/Could not .*your guess|Your guess was not saved/).first()
+		).toBeVisible();
 		await expect(input).toHaveAttribute('aria-busy', 'false');
-		await expect(page.getByTestId('completed-message')).toHaveCount(0);
+		await expect(input).toHaveValue(fixture.name);
+		expect(await progress(page, fixture.storage)).toEqual(before);
 		expect(
-			await page.evaluate((key) => localStorage.getItem(key), `${fixture.storage}_guesses`)
-		).toBe('[]');
+			(await dailyTable(db, fixture.mode).findFirst({ where: { selectedAt: today } }))?.hasWon
+		).toBe(7);
 		expect(
-			await page.evaluate((key) => localStorage.getItem(key), `${fixture.storage}_stats`)
+			await db.dailyGameModeMetrics.findUnique({
+				where: { date_gameMode: { date: today, gameMode: fixture.mode } }
+			})
 		).toBeNull();
-		await page.route(`**/api/v1/game-modes/${fixture.mode}`, (route) =>
-			route.fulfill({ json: fixture.guess })
-		);
-		// Advance the input's double-submit guard before retrying a fast mocked response.
-		await page.clock.runFor(150);
-		await input.fill(fixture.name);
-		await input.press('Enter');
+		await page.unrouteAll({ behavior: 'wait' });
+		await submitGuess(page, fixture.name);
 		await expect(page.getByTestId('dialog')).toBeVisible();
-		expect(
-			await page.evaluate((key) => localStorage.getItem(key), `${fixture.storage}_stats`)
-		).toBe('[1]');
+		expect((await progress(page, fixture.storage))[`${fixture.storage}_stats`]).toBe('[1]');
 	});
 
-	test(`${fixture.mode} presents its load error with a recovery link`, async ({ page }) => {
-		await mockMode(page, fixture, 'load');
-		if (fixture.mode === 'unusual') {
-			await expect(page.getByRole('heading', { name: 'Error 500', exact: true })).toBeVisible();
-			await expect(
-				page.getByText('Something went wrong. Please refresh the page.', { exact: true })
-			).toBeVisible();
-			await page.getByRole('link', { name: 'Abort!', exact: true }).click();
-			await expect(page).toHaveURL('/');
-			await expect(page.getByRole('heading', { name: 'Game modes', exact: true })).toBeVisible();
-		} else {
-			const refresh = page.getByTestId('refresh');
-			await expect(refresh).toBeVisible();
-			await expect(refresh).toHaveAttribute('href', `/game-modes/${fixture.mode}`);
-			await expect(refresh).toContainText(/Something went wrong/);
-		}
+	test(`${fixture.mode} recovers from a failed remote load on client navigation`, async ({
+		page,
+		db
+	}) => {
+		await page.goto('/');
+		await page.route(
+			(url) => url.pathname.startsWith('/_app/remote/'),
+			(route) => (isRemote(route.request()) ? route.abort('failed') : route.continue())
+		);
+		await page.locator(`a[href="/game-modes/${fixture.mode}"]`).click();
+		await expect(page.getByTestId('refresh')).toBeVisible();
 		await expect(page.getByRole('combobox')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'wait' });
+		await page.getByTestId('refresh').click();
+		await expect(page.getByRole('combobox', { name: 'Enter your guess' })).toBeVisible();
+	});
+
+	test(`${fixture.mode} rejects a missing command argument without progress or metrics writes`, async ({
+		page,
+		db,
+		today
+	}) => {
+		await openMode(page, fixture);
+		const before = await progress(page, fixture.storage);
+		await page.route(
+			(url) => url.pathname.startsWith('/_app/remote/'),
+			async (route) => {
+				if (!isCommand(route.request())) return route.continue();
+				// Keep the actual generated URL and headers. Omit the argument rather than inventing
+				// SvelteKit's encoded payload; forward its real validation response to the client.
+				const response = await route.fetch({ postData: JSON.stringify({ refreshes: [] }) });
+				expect(response.status()).toBe(400);
+				await route.fulfill({ response });
+			}
+		);
+		const input = page.getByRole('combobox', { name: 'Enter your guess' });
+		await input.fill(fixture.name);
+		await input.press('Enter');
+		await expect(
+			page.getByText(/Could not .*your guess|Your guess was not saved/).first()
+		).toBeVisible();
+		await expect(input).toHaveValue(fixture.name);
+		expect(await progress(page, fixture.storage)).toEqual(before);
+		expect(
+			(await dailyTable(db, fixture.mode).findFirst({ where: { selectedAt: today } }))?.hasWon
+		).toBe(7);
+		expect(
+			await db.dailyGameModeMetrics.findUnique({
+				where: { date_gameMode: { date: today, gameMode: fixture.mode } }
+			})
+		).toBeNull();
+		await page.unrouteAll({ behavior: 'wait' });
+		await submitGuess(page, fixture.name);
+		await expect(page.getByTestId('dialog')).toBeVisible();
 	});
 }
 
 test('Navigation to a missing route renders 404 and Abort returns to the app', async ({ page }) => {
-	await page.goto('/patch-notes');
-	await page.evaluate(() => {
-		const link = document.createElement('a');
-		link.href = '/migration-test-missing-route';
-		link.textContent = 'Visit missing route';
-		document.body.append(link);
-	});
-	await page.getByRole('link', { name: 'Visit missing route', exact: true }).click();
-	await expect(page).toHaveURL('/migration-test-missing-route');
+	await page.goto('/migration-test-missing-route');
 	await expect(page.getByRole('heading', { name: '404', exact: true })).toBeVisible();
 	await expect(page.getByText('Not found', { exact: true })).toBeVisible();
 	await page.getByRole('link', { name: 'Abort!', exact: true }).click();

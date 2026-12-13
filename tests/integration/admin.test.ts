@@ -1,17 +1,4 @@
-import test, { expect } from '@playwright/test';
-
-test('Logs API returns JSON for unauthorized requests regardless of Accept header', async ({
-	request
-}) => {
-	for (const accept of ['text/html', undefined, '*/*', 'application/json']) {
-		const response = await request.get('/api/admin/logs', {
-			headers: accept ? { Accept: accept } : {}
-		});
-		expect(response.status()).toBe(401);
-		expect(response.headers()['content-type']).toContain('application/json');
-		expect(await response.json()).toEqual({ status: 401, message: 'Unauthorized' });
-	}
-});
+import { test, expect, isRemote } from './helpers';
 
 test('Runtime origin rejects cross-origin forms and uses the proxy host', async ({
 	request,
@@ -34,7 +21,7 @@ test('Runtime origin rejects cross-origin forms and uses the proxy host', async 
 		form: { password: 'migration-test-password' }
 	});
 	expect(crossOrigin.status()).toBe(403);
-	expect((await request.get('/api/admin/logs')).status()).toBe(401);
+	expect((await request.get('/admin/logs', { maxRedirects: 0 })).status()).toBe(303);
 });
 
 test('One build accepts different public HTTPS origins supplied at runtime', async ({
@@ -62,7 +49,8 @@ test('One build accepts different public HTTPS origins supplied at runtime', asy
 
 test('Admin rejects wrong passwords and protects logs across login, reload, and logout', async ({
 	page,
-	baseURL
+	baseURL,
+	db
 }) => {
 	const legacyCookie = {
 		name: 'tf2dle_admin',
@@ -74,7 +62,6 @@ test('Admin rejects wrong passwords and protects logs across login, reload, and 
 		sameSite: 'Strict' as const
 	};
 	await page.context().addCookies([legacyCookie]);
-	expect((await page.request.get('/api/admin/logs')).status()).toBe(401);
 	const redirect = await page.request.get('/admin/logs', { maxRedirects: 0 });
 	expect(redirect.status()).toBe(303);
 	expect(redirect.headers().location).toBe('/admin/login');
@@ -85,7 +72,6 @@ test('Admin rejects wrong passwords and protects logs across login, reload, and 
 	await page.getByRole('button', { name: 'Open dashboard' }).click();
 	await expect(page.getByText('Invalid password', { exact: true })).toBeVisible();
 	await expect(page).toHaveURL('/admin/login');
-	expect((await page.request.get('/api/admin/logs')).status()).toBe(401);
 
 	await page.getByLabel('Password', { exact: true }).fill('migration-test-password');
 	await page.getByRole('button', { name: 'Open dashboard' }).click();
@@ -106,20 +92,13 @@ test('Admin rejects wrong passwords and protects logs across login, reload, and 
 	await page.reload();
 	await expect(page).toHaveURL('/admin');
 	await expect(page.getByRole('button', { name: 'Logout', exact: true })).toBeVisible();
-	const logs = await page.evaluate(async () => {
-		const response = await fetch('/api/admin/logs', { headers: { Accept: 'application/json' } });
-		return {
-			status: response.status,
-			contentType: response.headers.get('content-type'),
-			body: await response.json()
-		};
-	});
-	expect(logs.status).toBe(200);
-	expect(logs.contentType).toContain('application/json');
-	expect(logs.body).toMatchObject({
-		items: expect.any(Array),
-		hasMore: expect.any(Boolean)
-	});
+	const logsResponse = page.waitForResponse((response) => isRemote(response.request()));
+	await page.getByRole('link', { name: 'Logs', exact: true }).click();
+	const logs = await logsResponse;
+	expect(logs.ok()).toBe(true);
+	await expect(page.getByRole('heading', { name: 'Operational logs' })).toBeVisible();
+	// Discover the query URL through the UI so SvelteKit owns its encoding and function ID.
+	const logsUrl = logs.url();
 
 	// Also remove the legacy path variant if both cookies are present at logout.
 	await page.context().addCookies([{ ...legacyCookie, value: session.value }]);
@@ -128,7 +107,11 @@ test('Admin rejects wrong passwords and protects logs across login, reload, and 
 	expect((await page.context().cookies()).some((cookie) => cookie.name === 'tf2dle_admin')).toBe(
 		false
 	);
-	expect((await page.request.get('/api/admin/logs')).status()).toBe(401);
+	for (const accept of ['text/html', '*/*', 'application/json']) {
+		const denied = await page.request.get(logsUrl, { headers: { Accept: accept } });
+		expect(denied.status()).toBe(401);
+		expect(denied.headers()['content-type']).toContain('application/json');
+	}
 	await page.goto('/admin/logs');
 	await expect(page).toHaveURL('/admin/login');
 });
@@ -138,7 +121,8 @@ for (const viewport of [
 	{ width: 390, height: 844 }
 ]) {
 	test(`Logs paginate with document scrolling and retry at ${viewport.width}px`, async ({
-		page
+		page,
+		db
 	}) => {
 		await page.setViewportSize(viewport);
 		await page.goto('/admin/login');
@@ -146,35 +130,28 @@ for (const viewport of [
 		await page.getByRole('button', { name: 'Open dashboard' }).click();
 		await expect(page).toHaveURL('/admin');
 
-		const entries = Array.from({ length: 65 }, (_, index) => ({
-			id: 65 - index,
-			createdAt: '2026-10-16T12:00:00.000Z',
-			event: 'test',
-			message: `Log entry ${65 - index}`
-		}));
-		const cursors: (string | null)[] = [];
-		let failed = false;
-		await page.route('**/api/admin/logs?*', async (route) => {
-			const request = route.request();
-			expect(request.headers().accept).toBe('application/json');
-			const params = new URL(request.url()).searchParams;
-			const cursor = params.get('afterId');
-			cursors.push(cursor);
-			if (cursor && !failed) {
-				failed = true;
-				await route.fulfill({ status: 503 });
-				return;
-			}
-			const remaining = entries.filter((entry) => !cursor || entry.id < Number(cursor));
-			const items = remaining.slice(0, Number(params.get('limit')));
-			await route.fulfill({
-				json: {
-					items,
-					nextCursor: items.at(-1)?.id ?? null,
-					hasMore: remaining.length > items.length
-				}
-			});
+		await db.logs.deleteMany();
+		await db.logs.createMany({
+			data: Array.from({ length: 65 }, (_, index) => ({
+				createdAt: new Date('2026-10-16T12:00:00.000Z'),
+				event: 'integration-test',
+				message: `Log entry ${index + 1}`
+			}))
 		});
+		const urls: string[] = [];
+		let failed = false;
+		await page.route(
+			(url) => url.pathname.startsWith('/_app/remote/'),
+			async (route) => {
+				urls.push(route.request().url());
+				if (urls.length === 2 && !failed) {
+					failed = true;
+					await route.abort('failed');
+					return;
+				}
+				await route.continue();
+			}
+		);
 
 		await page.getByRole('link', { name: 'Logs', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Operational logs' })).toBeVisible();
@@ -194,6 +171,11 @@ for (const viewport of [
 		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 		await expect(page.getByRole('article')).toHaveCount(65);
 		await expect(page.getByText('End of log list', { exact: true })).toBeVisible();
-		expect(cursors).toEqual([null, '36', '36', '6']);
+		expect(urls).toHaveLength(4);
+		expect(urls[1]).toBe(urls[2]);
+		expect(new Set(urls).size).toBe(3);
+		await expect(page.getByRole('article').first()).toContainText('Log entry 65');
+		await expect(page.getByRole('article').last()).toContainText('Log entry 1');
+		expect(new Set(await page.getByRole('article').allTextContents()).size).toBe(65);
 	});
 }

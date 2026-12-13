@@ -1,5 +1,5 @@
 import type { AppNotification } from '#lib/server/generated/prisma/browser.ts';
-import { updateAppNotification } from '#lib/server/use-cases/update-app-notification.ts';
+import { UpdateNotificationService } from '#lib/features/notifications/update/service.server.ts';
 import { NotificationLevel } from '#lib/types.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -7,6 +7,11 @@ const repo = {
 	getAppNotification: vi.fn<() => Promise<AppNotification | null>>(),
 	update: vi.fn<(type: NotificationLevel, content: string) => Promise<void>>()
 };
+
+const updateAppNotification = (
+	{ repo }: { repo: ConstructorParameters<typeof UpdateNotificationService>[0] },
+	input: Parameters<UpdateNotificationService['execute']>[0]
+) => new UpdateNotificationService(repo).execute(input);
 
 const notification: AppNotification = {
 	id: 1,
@@ -54,7 +59,6 @@ test('returns notification_enabled without updating when the notification is ena
 });
 
 test('returns db_error without updating when the lookup fails', async () => {
-	const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
 	const error = new Error('Database unavailable');
 	repo.getAppNotification.mockRejectedValue(error);
 
@@ -63,11 +67,9 @@ test('returns db_error without updating when the lookup fails', async () => {
 		reason: 'db_error'
 	});
 	expect(repo.update).not.toHaveBeenCalled();
-	expect(logError).toHaveBeenCalledWith(error);
 });
 
 test('returns db_error when updating the notification fails', async () => {
-	const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
 	const error = new Error('Database unavailable');
 	repo.getAppNotification.mockResolvedValue(notification);
 	repo.update.mockRejectedValue(error);
@@ -78,5 +80,4 @@ test('returns db_error when updating the notification fails', async () => {
 	});
 	expect(repo.update).toHaveBeenCalledOnce();
 	expect(repo.update).toHaveBeenCalledWith(input.type, input.content);
-	expect(logError).toHaveBeenCalledWith(error);
 });

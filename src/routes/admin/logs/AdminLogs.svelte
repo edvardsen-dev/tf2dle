@@ -1,19 +1,8 @@
 <script lang="ts">
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { onDestroy, onMount } from 'svelte';
-
-	type LogEntry = {
-		id: number;
-		createdAt: string;
-		event: string;
-		message: string;
-	};
-
-	type LogsResponse = {
-		items: LogEntry[];
-		nextCursor: number | null;
-		hasMore: boolean;
-	};
+	import { listAdminLogs } from '#lib/features/admin-logs/list/controller.remote.ts';
+	import type { LogEntry } from '#lib/features/admin-logs/contracts.ts';
 
 	let logs = $state<LogEntry[]>([]);
 	let nextCursor: number | null = null;
@@ -53,26 +42,12 @@
 		errorMessage = '';
 
 		try {
-			const params = new URLSearchParams({ limit: '30' });
-
-			if (nextCursor) {
-				params.set('afterId', String(nextCursor));
-			}
-
-			const response = await fetch(`/api/admin/logs?${params}`, {
-				headers: { Accept: 'application/json' }
-			});
-
-			if (!response.ok) {
-				throw new Error('Could not load logs.');
-			}
-
-			const data = (await response.json()) as LogsResponse;
+			const data = await listAdminLogs({ limit: 30, afterId: nextCursor });
 			logs = [...logs, ...data.items];
 			nextCursor = data.nextCursor;
 			hasMore = data.hasMore;
-		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Could not load logs.';
+		} catch {
+			errorMessage = 'Could not load logs.';
 		} finally {
 			loading = false;
 		}

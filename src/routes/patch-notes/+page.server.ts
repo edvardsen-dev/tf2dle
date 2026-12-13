@@ -1,7 +1,7 @@
-import MetricsService from '#lib/server/services/MetricsService.ts';
+import { recordPageView } from '#lib/features/metrics/record-page-view/dependencies.server.ts';
 
 export const load = async () => {
-	await MetricsService.recordPageView('/patch-notes');
+	await recordPageView.execute('/patch-notes');
 
 	return {};
 };

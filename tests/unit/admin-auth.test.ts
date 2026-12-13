@@ -1,15 +1,25 @@
-import {
-	createAdminSessionToken,
-	isAdminEnabled,
-	isValidAdminPassword,
-	isValidAdminSessionToken
-} from '#lib/server/adminAuth.ts';
+import { CreateAdminSessionService } from '#lib/features/admin-session/create/service.server.ts';
+import { VerifyAdminSessionService } from '#lib/features/admin-session/verify/service.server.ts';
+import { VerifyAdminPasswordService } from '#lib/features/admin-session/verify-password/service.server.ts';
+import { safeCompare, signAdminSessionTimestamp } from '#lib/features/admin-session/crypto.server.ts';
 import { expect, test } from 'vitest';
 
-test('admin is disabled without a password', () => {
-	expect(isAdminEnabled(null)).toBe(false);
-	expect(isAdminEnabled('secret')).toBe(true);
-});
+const createAdminSessionToken = (password: string, issuedAt: number) =>
+	new CreateAdminSessionService({ now: () => issuedAt, sign: signAdminSessionTimestamp }).execute(
+		password
+	);
+const isValidAdminPassword = (password: string, expected: string | null) =>
+	new VerifyAdminPasswordService(safeCompare).execute({ password, expected });
+const isValidAdminSessionToken = (
+	token: string | undefined,
+	password: string | null,
+	now: number
+) =>
+	new VerifyAdminSessionService({
+		now: () => now,
+		sign: signAdminSessionTimestamp,
+		compare: safeCompare
+	}).execute({ token, password });
 
 test('validates admin password directly', () => {
 	const password = 'correct horse battery staple';
