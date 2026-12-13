@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+
+// The client bindings build image URLs from SvelteKit's env, which only exists inside the dev server.
+vi.mock('$app/env', () => ({ dev: true }));
+vi.mock('$app/env/public', () => ({ PUBLIC_CDN_URL: '' }));
 import { emptyProgress } from '#lib/features/games/common/progress.ts';
 import { RestoreProgressService } from '#lib/features/games/restore-progress/service.ts';
 import { LocalProgressRepository } from '#lib/features/games/repositories/progress.local-storage.ts';
