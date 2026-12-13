@@ -13,7 +13,7 @@ it('Weapon loads only the count without selecting or writing an answer', async (
 	const service = new LoadWeaponGameService({ repo: { findDaily }, catalog: [weapon('A')], now });
 	expect(await service.execute()).toEqual({
 		current: 0,
-		options: [{ name: 'A', thumbnail: 'A.png' }],
+		options: [{ name: 'A', thumbnail: 'A' }],
 		day: '2026-10-18'
 	});
 	expect(findDaily).toHaveBeenCalledWith('2026-10-18');
@@ -109,8 +109,8 @@ it('Weapon 2 starts at attribute index one and lists all picker weapons without 
 			numberOfCorrectGuesses: 8
 		},
 		options: [
-			{ name: 'Answer', thumbnail: 'Answer.png' },
-			{ name: 'Single', thumbnail: 'Single.png' }
+			{ name: 'Answer', thumbnail: 'Answer' },
+			{ name: 'Single', thumbnail: 'Single' }
 		],
 		day: '2026-10-18'
 	});

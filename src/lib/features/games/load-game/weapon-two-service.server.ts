@@ -32,7 +32,8 @@ export class LoadWeaponTwoGameService {
 				weapon: { numberOfTotalAttributes: attributes.length - 1, attributes: [attributes[1]] },
 				numberOfCorrectGuesses: daily.hasWon
 			},
-			options: this.deps.catalog.map(({ name, image }) => ({ name, thumbnail: image })),
+			// Weapon images on the CDN are named after the weapon; `image` is its Wiki path.
+			options: this.deps.catalog.map(({ name }) => ({ name, thumbnail: name })),
 			day
 		};
 	}

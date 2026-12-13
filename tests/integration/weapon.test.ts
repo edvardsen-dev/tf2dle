@@ -10,7 +10,7 @@ test('Production image URLs use the build-time CDN', async ({ page, db }) => {
 	const base =
 		process.env.PUBLIC_CDN_URL ||
 		'https://cdn.jsdelivr.net/gh/edvardsen-dev/tf2dle@main/static/images';
-	expect((await image.getAttribute('src'))?.startsWith(`${base}/`)).toBe(true);
+	expect(await image.getAttribute('src')).toBe(`${base}/weapons/thumbnails/Scattergun.png`);
 });
 
 test('Weapon page is accessible and displays the seeded community count', async ({ page, db }) => {
