@@ -38,11 +38,15 @@
 	async function loadLogs() {
 		if (loading || !hasMore) return;
 
+		// SvelteKit caches a query per argument, failures included, so a retry must refetch it.
+		const retrying = errorMessage !== '';
 		loading = true;
 		errorMessage = '';
 
 		try {
-			const data = await listAdminLogs({ limit: 30, afterId: nextCursor });
+			const query = listAdminLogs({ limit: 30, afterId: nextCursor });
+			if (retrying) await query.refresh();
+			const data = await query;
 			logs = [...logs, ...data.items];
 			nextCursor = data.nextCursor;
 			hasMore = data.hasMore;

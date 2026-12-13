@@ -3,7 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AdminLogs from '../../../../src/routes/admin/logs/AdminLogs.svelte';
 
 const listAdminLogs = vi.hoisted(() => vi.fn());
-vi.mock('#lib/features/admin-logs/list/controller.remote.ts', () => ({ listAdminLogs }));
+const refresh = vi.hoisted(() => vi.fn());
+// A real query is a promise with a refresh() that refetches it.
+vi.mock('#lib/features/admin-logs/list/controller.remote.ts', () => ({
+	listAdminLogs: (input: unknown) => Object.assign(Promise.resolve(listAdminLogs(input)), { refresh })
+}));
 
 let intersect: () => void;
 const disconnect = vi.fn();
@@ -37,6 +41,8 @@ it('uses the remote query cursor and preserves loaded entries through a failed p
 	await fireEvent.click(getByRole('button', { name: 'Could not load logs. Retry' }));
 	await waitFor(() => expect(getByText('Selected answer 9')).toBeTruthy());
 	expect(listAdminLogs).toHaveBeenLastCalledWith({ limit: 30, afterId: 10 });
+	// SvelteKit caches the failed query, so the retry must refetch it.
+	expect(refresh).toHaveBeenCalledOnce();
 	expect(getByText('Selected answer 10')).toBeTruthy();
 	expect(getByText('End of log list')).toBeTruthy();
 });
