@@ -109,8 +109,13 @@ test('Admin rejects wrong passwords and protects logs across login, reload, and 
 	);
 	for (const accept of ['text/html', '*/*', 'application/json']) {
 		const denied = await page.request.get(logsUrl, { headers: { Accept: accept } });
-		expect(denied.status()).toBe(401);
+		// SvelteKit 3 answers remote calls with HTTP 200 and sends redirects in the body.
 		expect(denied.headers()['content-type']).toContain('application/json');
+		const body = await denied.json();
+		expect(body.type).toBe('result');
+		expect(body.data).toContain('redirect');
+		expect(body.data).toContain('/admin/login');
+		expect(body.data).not.toContain('items');
 	}
 	await page.goto('/admin/logs');
 	await expect(page).toHaveURL('/admin/login');

@@ -180,11 +180,10 @@ export async function openMode(page: Page, fixture: Mode, navigation = false) {
 export async function submitGuess(page: Page, name: string) {
 	const input = page.getByRole('combobox', { name: 'Enter your guess' });
 	await input.fill(name);
-	await expect(page.getByRole('option', { name, exact: true })).toHaveAttribute(
-		'aria-selected',
-		'true'
-	);
-	await expect(page.getByRole('option', { name, exact: true }).getByRole('button')).toBeEnabled();
+	// Match the option's visible text: its accessible name also includes the image's alt text.
+	const option = page.getByRole('option').filter({ has: page.getByText(name, { exact: true }) });
+	await expect(option).toHaveAttribute('aria-selected', 'true');
+	await expect(option.getByRole('button')).toBeEnabled();
 	const response = page.waitForResponse((response) => isCommand(response.request()));
 	await input.press('Enter');
 	const result = await response;

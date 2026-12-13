@@ -166,7 +166,8 @@ for (const fixture of modes) {
 				// Keep the actual generated URL and headers. Omit the argument rather than inventing
 				// SvelteKit's encoded payload; forward its real validation response to the client.
 				const response = await route.fetch({ postData: JSON.stringify({ refreshes: [] }) });
-				expect(response.status()).toBe(400);
+				// SvelteKit 3 answers remote calls with HTTP 200 and puts the real status in the body.
+				expect(await response.json()).toMatchObject({ type: 'error', error: { status: 400 } });
 				await route.fulfill({ response });
 			}
 		);
