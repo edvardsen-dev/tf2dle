@@ -1,23 +1,9 @@
-import test, { expect, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { test, expect, modes, openMode, isCommand, progress } from './helpers';
 import { fileURLToPath } from 'node:url';
-import type { WarpaintGuessResponse } from '#lib/features/gamemodes/warpaint/types.ts';
-
-const guessedAt = '2026-10-10T12:00:00.000Z';
-const paints = [
-	{ name: 'Anodized Aloha', collection: 'Jungle Jackpot Collection', grade: 'Mercenary' },
-	{ name: 'Bank Rolled', collection: 'Infernal Reward Collection', grade: 'Commando' },
-	{ name: 'Bamboo Brushed', collection: 'Jungle Jackpot Collection', grade: 'Mercenary' },
-	{ name: 'Bloom Buffed', collection: 'Infernal Reward Collection', grade: 'Mercenary' },
-	{ name: 'Bonk Varnished', collection: 'Infernal Reward Collection', grade: 'Assassin' },
-	{ name: 'Cardboard Boxed', collection: 'Infernal Reward Collection', grade: 'Mercenary' }
-];
-const names = paints.map(({ name }) => name);
-const requests: Array<{ guess: string; numberOfGuesses: number }> = [];
 
 async function openWarpaint(page: Page) {
-	requests.length = 0;
-	await page.clock.install({ time: new Date(guessedAt) });
-	await page.clock.setFixedTime(new Date(guessedAt));
+	await page.clock.install();
 	await page.route('**/warpaints/*.png', (route) =>
 		route.fulfill({
 			path: fileURLToPath(
@@ -26,59 +12,7 @@ async function openWarpaint(page: Page) {
 			contentType: 'image/png'
 		})
 	);
-	await page.route('**/api/v1/warpaints', (route) =>
-		route.fulfill({ json: names.map((name) => ({ name, thumbnail: '7595369081124629595' })) })
-	);
-	await page.route('**/api/v1/game-modes/warpaint/yesterday', (route) =>
-		route.fulfill({ json: 'Yesterday paint' })
-	);
-	await page.route('**/api/v1/game-modes/warpaint', (route) => {
-		if (route.request().method() === 'GET') {
-			return route.fulfill({
-				json: {
-					warpaint: {
-						thumbnail: '7595369081124629595',
-						crop: { x: 0.32, y: 0.29, width: 0.18, height: 0.18 }
-					},
-					numberOfCorrectGuesses: 7
-				}
-			});
-		}
-		const body = route.request().postDataJSON();
-		requests.push(body);
-		const correct = body.guess === names[0];
-		const paint = paints.find(({ name }) => name === body.guess)!;
-		const result: WarpaintGuessResponse = {
-			name: body.guess,
-			thumbnail: '7595369081124629595',
-			correct,
-			guessedAt,
-			feedback: {
-				collection: {
-					value: paint.collection,
-					status: paint.collection === paints[0].collection ? 'correct' : 'incorrect'
-				},
-				grade: {
-					value: paint.grade,
-					status: paint.grade === paints[0].grade ? 'correct' : 'incorrect'
-				}
-			},
-			...(body.numberOfGuesses >= 4
-				? {
-						shortlist: names.map((name, index) => ({
-							name,
-							ruledOut: body.numberOfGuesses >= 5 && index > 1
-						}))
-					}
-				: {}),
-			...(body.numberOfGuesses >= 5 ? { collection: 'Jungle Jackpot Collection' } : {})
-		};
-		return route.fulfill({ json: result });
-	});
-	await page.goto('/');
-	await page.locator('a[href="/game-modes/warpaint"]').click();
-	await expect(page).toHaveURL('/game-modes/warpaint');
-	await expect(page.getByTestId('title')).toHaveText('Warpaint');
+	await openMode(page, modes[5], true);
 }
 
 async function submitSearchGuess(page: Page, name: string) {
@@ -94,7 +28,8 @@ async function submitSearchGuess(page: Page, name: string) {
 }
 
 test('Warpaint schedules its hints, replaces search with six choices, and persists a guess-only win', async ({
-	page
+	page,
+	db
 }, testInfo) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await openWarpaint(page);
@@ -157,11 +92,11 @@ test('Warpaint schedules its hints, replaces search with six choices, and persis
 	await submitSearchGuess(page, 'Bonk Varnished');
 	const shortlist = hints.getByRole('region', { name: 'Name shortlist', exact: true });
 	await expect(shortlist.getByRole('button')).toHaveCount(6);
-	await expect(shortlist.getByRole('button', { name: /Bank Rolled/ })).toBeDisabled();
 	await expect(input).toHaveCount(0);
 	await expect(
-		shortlist.getByRole('button', { name: 'Anodized Aloha', exact: true })
+		shortlist.getByRole('button').and(page.locator('button:enabled')).first()
 	).toBeFocused();
+	const originalChoices = await shortlist.getByRole('button').allTextContents();
 	await expect(hints.getByText('Shortlist unlocked', { exact: true })).toBeVisible();
 	await expect(
 		hints.getByRole('heading', { name: 'Six choices', exact: true }).locator('..')
@@ -169,13 +104,20 @@ test('Warpaint schedules its hints, replaces search with six choices, and persis
 	await expect(hints.getByText('Unlocks in 1 guess', { exact: true })).toBeVisible();
 	await page.reload();
 	await expect(shortlist.getByRole('button')).toHaveCount(6);
+	expect(await shortlist.getByRole('button').allTextContents()).toEqual(originalChoices);
 	await expect(input).toHaveCount(0);
-	await shortlist.getByRole('button', { name: 'Cardboard Boxed', exact: true }).click();
+	const fifthChoice = shortlist
+		.getByRole('button')
+		.filter({ hasNotText: 'Anodized Aloha' })
+		.and(page.locator('button:enabled'))
+		.first();
+	const fifthName = (await fifthChoice.innerText()).trim();
+	await fifthChoice.click();
 	await expect(hints.getByText('Jungle Jackpot Collection', { exact: true })).toBeVisible();
 	await expect(
 		hints.getByRole('heading', { name: 'Collection hint', exact: true }).locator('..')
 	).toHaveClass(/bg-primary\/10/);
-	await expect(shortlist.getByRole('button', { name: /Cardboard Boxed/ })).toBeDisabled();
+	await expect(shortlist.getByRole('button').filter({ hasText: fifthName })).toBeDisabled();
 	await expect(input).toHaveCount(0);
 	await page.clock.runFor(2100);
 	await testInfo.attach('warpaint-mobile-final-hints', {
@@ -201,12 +143,8 @@ test('Warpaint schedules its hints, replaces search with six choices, and persis
 			true
 		);
 	});
-	await page.clock.pauseAt(new Date('2026-10-10T12:01:00.000Z'));
-	const correctResponse = page.waitForResponse(
-		(response) =>
-			response.url().endsWith('/api/v1/game-modes/warpaint') &&
-			response.request().method() === 'POST'
-	);
+	await page.clock.pauseAt(await page.evaluate(() => new Date(Date.now() + 1000)));
+	const correctResponse = page.waitForResponse((response) => isCommand(response.request()));
 	await shortlist.getByRole('button', { name: 'Anodized Aloha', exact: true }).click();
 	await correctResponse;
 	await page.clock.runFor(16);
@@ -235,16 +173,9 @@ test('Warpaint schedules its hints, replaces search with six choices, and persis
 	await expect(page.getByText('Avg guesses', { exact: true })).toBeVisible();
 	await expect(page.getByTestId('statsDialog').getByText('6.0', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Close', exact: true }).click();
-	expect(requests).toEqual(
-		[
-			'Bank Rolled',
-			'Bamboo Brushed',
-			'Bloom Buffed',
-			'Bonk Varnished',
-			'Cardboard Boxed',
-			'Anodized Aloha'
-		].map((guess, index) => ({ guess, numberOfGuesses: index + 1 }))
-	);
+	const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('warpaint_guesses')!));
+	expect(stored).toHaveLength(6);
+	expect(stored[0]).toMatchObject({ name: 'Anodized Aloha', correct: true });
 	const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('warpaint_stats')!));
 	expect(stats).toHaveLength(6);
 	expect(stats[5]).toBe(1);
@@ -255,19 +186,16 @@ test('Warpaint schedules its hints, replaces search with six choices, and persis
 });
 
 test('Reduced motion shows all warpaint feedback immediately without delaying victory', async ({
-	page
+	page,
+	db
 }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await openWarpaint(page);
-	await page.clock.pauseAt(new Date('2026-10-10T12:01:00.000Z'));
+	await page.clock.pauseAt(await page.evaluate(() => new Date(Date.now() + 1000)));
 	const input = page.getByRole('combobox', { name: 'Enter your guess' });
 	await input.fill('Anodized Aloha');
 	await page.clock.runFor(16);
-	const correctResponse = page.waitForResponse(
-		(response) =>
-			response.url().endsWith('/api/v1/game-modes/warpaint') &&
-			response.request().method() === 'POST'
-	);
+	const correctResponse = page.waitForResponse((response) => isCommand(response.request()));
 	await input.press('Enter');
 	await correctResponse;
 	await page.clock.runFor(50);
@@ -280,17 +208,20 @@ test('Reduced motion shows all warpaint feedback immediately without delaying vi
 });
 
 test('A failed warpaint guess preserves the input and does not advance the clue', async ({
-	page
+	page,
+	db
 }) => {
 	await openWarpaint(page);
-	await page.route('**/api/v1/game-modes/warpaint', (route) =>
-		route.fulfill({ status: 500, json: {} })
+	const before = await progress(page, 'warpaint');
+	await page.route(
+		(url) => url.pathname.startsWith('/_app/remote/'),
+		(route) => (isCommand(route.request()) ? route.abort('failed') : route.continue())
 	);
 	const input = page.getByRole('combobox', { name: 'Enter your guess' });
 	await input.fill('Bank');
 	await input.press('Enter');
 	await expect(
-		page.getByRole('alert').filter({ hasText: 'Your guess was not saved.' })
+		page.getByRole('alert').filter({ hasText: /Could not .*your guess|Your guess was not saved/ })
 	).toBeVisible();
 	await expect(input).toHaveValue('Bank');
 	await expect(
@@ -298,10 +229,10 @@ test('A failed warpaint guess preserves the input and does not advance the clue'
 			.getByRole('region', { name: 'Hints', exact: true })
 			.getByText('Unlocks in 4 guesses', { exact: true })
 	).toBeVisible();
-	expect(await page.evaluate(() => localStorage.getItem('warpaint_guesses'))).toBe('[]');
+	expect(await progress(page, 'warpaint')).toEqual(before);
 });
 
-test('A failed warpaint clue image has a retry action', async ({ page }) => {
+test('A failed warpaint clue image has a retry action', async ({ page, db }) => {
 	await openWarpaint(page);
 	await page.route('**/warpaints/*.png', (route) => route.abort());
 	await page.reload();

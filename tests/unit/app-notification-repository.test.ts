@@ -1,5 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { NotificationLevel } from '#lib/types.ts';
+import type { PrismaClient } from '#lib/server/generated/prisma/client.ts';
+import { createNotificationRepository } from '#lib/features/notifications/repositories/notification.prisma.server.ts';
 
 const { db } = vi.hoisted(() => ({
 	db: {
@@ -11,9 +13,9 @@ const { db } = vi.hoisted(() => ({
 	}
 }));
 
-vi.mock('#lib/server/prisma.ts', () => ({ db }));
-
-import { appNotificationRepository } from '#lib/server/repositories/AppNotificationRepositoryPrisma.ts';
+const appNotificationRepository = createNotificationRepository(
+	db as unknown as Pick<PrismaClient, 'appNotification'>
+);
 
 beforeEach(() => {
 	vi.resetAllMocks();

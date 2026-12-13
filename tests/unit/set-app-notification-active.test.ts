@@ -1,11 +1,16 @@
 import type { AppNotification } from '#lib/server/generated/prisma/browser.ts';
-import { setAppNotificationActive } from '#lib/server/use-cases/set-app-notification-active.ts';
+import { SetNotificationActiveService } from '#lib/features/notifications/set-active/service.server.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const repo = {
 	getAppNotification: vi.fn<() => Promise<AppNotification | null>>(),
 	setEnabledState: vi.fn<(enabled: boolean) => Promise<void>>()
 };
+
+const setAppNotificationActive = (
+	{ repo }: { repo: ConstructorParameters<typeof SetNotificationActiveService>[0] },
+	input: { enabled: boolean }
+) => new SetNotificationActiveService(repo).execute(input);
 
 const notification: AppNotification = {
 	id: 1,

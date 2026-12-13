@@ -1,18 +1,15 @@
-import { getAdminPassword, isAdminAuthenticated, isAdminEnabled } from '#lib/server/adminAuth.ts';
-import { error, fail, redirect, type Cookies } from '@sveltejs/kit';
+import { requireAdmin } from '#lib/features/admin-session/controller.server.ts';
+import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { getAdminAppNotification } from '#lib/server/use-cases/get-admin-app-notification.ts';
-import { appNotificationRepository } from '#lib/server/repositories/AppNotificationRepositoryPrisma.ts';
-import { setAppNotificationActive } from '#lib/server/use-cases/set-app-notification-active.ts';
-import { updateAppNotification } from '#lib/server/use-cases/update-app-notification.ts';
+import { getAdminNotification } from '#lib/features/notifications/get-admin/dependencies.server.ts';
+import { setNotificationActive } from '#lib/features/notifications/set-active/dependencies.server.ts';
+import { updateNotification } from '#lib/features/notifications/update/dependencies.server.ts';
 import type { NotificationLevel } from '#lib/types.ts';
 
 export const load: PageServerLoad = async ({ cookies }) => {
 	requireAdmin(cookies);
 
-	const res = await getAdminAppNotification({
-		repo: appNotificationRepository
-	});
+	const res = await getAdminNotification.execute();
 
 	const notification = res.ok ? res.data : null;
 
@@ -34,10 +31,7 @@ export const actions: Actions = {
 			});
 		}
 
-		const res = await setAppNotificationActive(
-			{ repo: appNotificationRepository },
-			{ enabled: enabled === 'true' }
-		);
+		const res = await setNotificationActive.execute({ enabled: enabled === 'true' });
 
 		if (!res.ok) {
 			const reason = res.reason;
@@ -84,10 +78,7 @@ export const actions: Actions = {
 			});
 		}
 
-		const res = await updateAppNotification(
-			{ repo: appNotificationRepository },
-			{ type: type as NotificationLevel, content }
-		);
+		const res = await updateNotification.execute({ type: type as NotificationLevel, content });
 
 		if (!res.ok) {
 			const reason = res.reason;
@@ -113,13 +104,3 @@ export const actions: Actions = {
 		return { action: 'update' as const, success: true };
 	}
 };
-
-function requireAdmin(cookies: Cookies) {
-	const adminPassword = getAdminPassword();
-	if (!isAdminEnabled(adminPassword)) {
-		error(404, 'Not found');
-	}
-	if (!isAdminAuthenticated(cookies, adminPassword)) {
-		redirect(303, '/admin/login');
-	}
-}

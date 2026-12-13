@@ -2,7 +2,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 
 	interface Props {
-		stats: number[];
+		stats: Array<number | null>;
 		open: boolean;
 	}
 
@@ -11,24 +11,24 @@
 	const FULL_WIDTH = 100;
 
 	let maxWins = $derived(getMaxWins(stats));
-	let totalWins = $derived(stats.reduce((total, value) => total + (value ?? 0), 0));
+	let totalWins = $derived(stats.reduce<number>((total, value) => total + (value ?? 0), 0));
 	let totalGuesses = $derived(
-		stats.reduce((total, value, index) => total + (value ?? 0) * (index + 1), 0)
+		stats.reduce<number>((total, value, index) => total + (value ?? 0) * (index + 1), 0)
 	);
 	let averageGuesses = $derived(totalWins > 0 ? (totalGuesses / totalWins).toFixed(1) : '-');
 	let bestSolve = $derived(getBestSolve(stats));
 
-	function getMaxWins(stats: number[]) {
+	function getMaxWins(stats: Array<number | null>) {
 		let max = 0;
 		stats.forEach((value) => {
 			if ((value ?? 0) > max) {
-				max = value;
+				max = value ?? 0;
 			}
 		});
 		return max;
 	}
 
-	function getBestSolve(stats: number[]) {
+	function getBestSolve(stats: Array<number | null>) {
 		const index = stats.findIndex((value) => (value ?? 0) > 0);
 
 		return index === -1 ? '-' : `${index + 1}`;

@@ -1,19 +1,19 @@
 import {
 	clearAdminSessionCookie,
-	getAdminPassword,
-	isAdminAuthenticated,
-	isAdminEnabled
-} from '#lib/server/adminAuth.ts';
-import MetricsService from '#lib/server/services/MetricsService.ts';
-import { error, redirect, type Cookies } from '@sveltejs/kit';
+	requireAdmin
+} from '#lib/features/admin-session/controller.server.ts';
+import { getDashboard } from '#lib/features/metrics/get-dashboard/dependencies.server.ts';
+import { getMetricsLogging } from '#lib/features/metrics/get-logging/dependencies.server.ts';
+import { setMetricsLogging } from '#lib/features/metrics/set-logging/dependencies.server.ts';
+import { redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, url }) => {
 	requireAdmin(cookies);
 
 	const [metrics, metricsLoggingEnabled] = await Promise.all([
-		MetricsService.getDashboardMetrics(url.searchParams.get('month')),
-		MetricsService.isMetricsLoggingEnabled()
+		getDashboard.execute(url.searchParams.get('month')),
+		getMetricsLogging.execute()
 	]);
 
 	return {
@@ -24,6 +24,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 
 export const actions: Actions = {
 	logout: async ({ cookies }) => {
+		requireAdmin(cookies);
 		clearAdminSessionCookie(cookies);
 		redirect(303, '/admin/login');
 	},
@@ -33,19 +34,7 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const enabled = formData.get('enabled') === 'true';
 
-		await MetricsService.setMetricsLoggingEnabled(enabled);
+		await setMetricsLogging.execute(enabled);
 		redirect(303, `/admin${url.search}`);
 	}
 };
-
-function requireAdmin(cookies: Cookies) {
-	const adminPassword = getAdminPassword();
-
-	if (!isAdminEnabled(adminPassword)) {
-		error(404, 'Not found');
-	}
-
-	if (!isAdminAuthenticated(cookies, adminPassword)) {
-		redirect(303, '/admin/login');
-	}
-}

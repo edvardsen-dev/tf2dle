@@ -27,6 +27,7 @@
 	let sliceAmount = $state(10);
 	let activeIndex = $state(0);
 	let dropdownDismissed = $state(false);
+	let active = true;
 	const id = $props.id();
 	const inputId = `guess-input-${id}`;
 	const listboxId = `${inputId}-listbox`;
@@ -45,7 +46,7 @@
 		filteredData.length > 0 ? `${listboxId}-option-${selectedIndex}` : undefined
 	);
 
-	onDestroy(() => clearTimeout(selectTimer));
+	onDestroy(() => { active = false; clearTimeout(selectTimer); });
 
 	/**
 	 * Handles the selected value
@@ -57,10 +58,11 @@
 		selectTimeout = true;
 		try {
 			const result = await onselect(selected);
+			if (!active) return;
 			if (result !== false) value = '';
 			inputElement?.focus();
 		} finally {
-			selectTimer = setTimeout(() => {
+			if (active) selectTimer = setTimeout(() => {
 				selectTimeout = false;
 			}, 100);
 		}
@@ -138,10 +140,11 @@
 			aria-expanded={showDropdown}
 			aria-activedescendant={activeOptionId}
 			aria-busy={validating}
+			readonly={validating}
 			data-testId="input"
 		/>
 		{#if validating}
-			<LoaderCircle class="animate-spin absolute right-3 top-2 text-muted-foreground" />
+			<LoaderCircle class="animate-spin motion-reduce:animate-none absolute right-3 top-2 text-muted-foreground" />
 		{/if}
 	</div>
 	{#if showDropdown}
@@ -161,6 +164,7 @@
 						aria-selected={index === selectedIndex}
 					>
 						<button
+							disabled={validating || selectTimeout}
 							onmouseenter={() => (activeIndex = index)}
 							onclick={() => handleSelect(d.value)}
 							class="flex items-center gap-4 p-2 w-full rounded-sm text-left {index ===
