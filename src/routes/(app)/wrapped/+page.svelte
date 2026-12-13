@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { ArrowLeft, ArrowRight, Check, Share } from '@lucide/svelte';
+	import { ArrowLeft, ArrowRight, Check, Flame, Share } from '@lucide/svelte';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { gameModes } from '#lib/features/gamemodes/common/gamemodes.ts';
@@ -10,6 +10,7 @@
 		buildWrappedShareText,
 		type WrappedSummary
 	} from '#lib/features/wrapped/wrapped.ts';
+	import type { PageProps } from './$types.js';
 
 	type SlideId =
 		| 'intro'
@@ -22,17 +23,17 @@
 		| 'class'
 		| 'summary';
 
+	let { data }: PageProps = $props();
+
 	let summary = $state<WrappedSummary | null>(null);
-	let year = $state(new Date().getUTCFullYear());
 	let index = $state(0);
 	let copied = $state(false);
 
 	onMount(() => {
-		const now = new Date();
-		year = now.getUTCFullYear();
-		summary = buildWrapped(localStorage, gameModes, now.toISOString().slice(0, 10));
+		summary = buildWrapped(localStorage, gameModes, new Date().toISOString().slice(0, 10));
 	});
 
+	const icons = Object.fromEntries(gameModes.map((mode) => [mode.mode, mode.icon]));
 	const slides = $derived.by<SlideId[]>(() => {
 		if (!summary || summary.totalWins === 0) return [];
 		const list: SlideId[] = ['intro', 'wins', 'favourite'];
@@ -46,7 +47,7 @@
 	const slide = $derived(slides[index]);
 	const maxWins = $derived(Math.max(1, ...(summary?.modes.map((mode) => mode.wins) ?? [])));
 	const maxBucket = $derived(Math.max(1, ...(summary?.distribution ?? [])));
-	// Show at least six columns so one or two bars don't fill the whole chart.
+	// At least six columns, so one or two bars don't fill the whole chart.
 	const chart = $derived(
 		Array.from(
 			{ length: Math.max(6, summary?.distribution.length ?? 0) },
@@ -76,7 +77,7 @@
 		if (!summary) return;
 		try {
 			await navigator.clipboard.writeText(
-				buildWrappedShareText(summary, year, `${location.origin}/wrapped`)
+				buildWrappedShareText(summary, data.year, `${location.origin}/wrapped`)
 			);
 			copied = true;
 			setTimeout(() => (copied = false), 2000);
@@ -87,190 +88,185 @@
 </script>
 
 <svelte:head>
-	<title>TF2DLE - Wrapped {year}</title>
+	<title>TF2DLE - Wrapped {data.year}</title>
 </svelte:head>
 
 <svelte:window onkeydown={onKeydown} />
 
-{#if summary === null}
-	<Card.Root class="min-h-[28rem] animate-pulse" aria-busy="true"></Card.Root>
-{:else if slides.length === 0}
-	<Card.Root data-testid="wrappedEmpty">
-		<Card.Header>
-			<Card.Title>Your TF2DLE Wrapped {year}</Card.Title>
-			<Card.Description>Nothing to wrap up yet.</Card.Description>
-		</Card.Header>
-		<Card.Content class="grid gap-4 text-sm text-muted-foreground">
-			<p>
-				Wrapped is built from the stats saved in this browser. Win a daily challenge and come back
-				to see your year.
-			</p>
-			<Button href="/" class="w-fit">Play today's challenges</Button>
-		</Card.Content>
-	</Card.Root>
-{:else if summary}
-	{@const s = summary}
-	<section class="grid gap-3" aria-roledescription="carousel" aria-label="Wrapped {year}">
-		<div class="flex gap-1" role="tablist" aria-label="Wrapped slides">
-			{#each slides as id, i (id)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={i === index}
-					aria-label="Slide {i + 1} of {slides.length}"
-					class="h-1.5 flex-1 rounded-full transition-colors motion-reduce:transition-none {i <=
-					index
-						? 'bg-primary'
-						: 'bg-secondary'}"
-					onclick={() => (index = i)}
-				></button>
-			{/each}
-		</div>
+{#snippet label(text: string)}
+	<p class="text-xs font-semibold uppercase tracking-[0.18em] text-primary">{text}</p>
+{/snippet}
 
-		<Card.Root
-			class="wrapped-card relative grid min-h-[28rem] overflow-hidden"
+<Card.Root class="relative">
+	<Card.Header class="gap-3">
+		<div class="flex items-start justify-between gap-4">
+			<div class="grid gap-1.5">
+				<Card.Title>Wrapped {data.year}</Card.Title>
+				<Card.Description>Your daily challenges, as saved in this browser</Card.Description>
+			</div>
+			{#if slides.length}
+				<span class="pt-0.5 text-sm text-muted-foreground tabular-nums">
+					{index + 1} / {slides.length}
+				</span>
+			{/if}
+		</div>
+		{#if slides.length}
+			<div class="flex gap-1" role="tablist" aria-label="Wrapped slides">
+				{#each slides as id, i (id)}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={i === index}
+						aria-label="Slide {i + 1} of {slides.length}"
+						class="h-1 flex-1 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring {i <=
+						index
+							? 'bg-primary'
+							: 'bg-secondary'}"
+						onclick={() => (index = i)}
+					></button>
+				{/each}
+			</div>
+		{/if}
+	</Card.Header>
+
+	{#if summary === null}
+		<Card.Content>
+			<div class="h-72 animate-pulse rounded-md bg-muted/20" aria-busy="true"></div>
+		</Card.Content>
+	{:else if slides.length === 0}
+		<Card.Content
+			class="grid justify-items-center gap-4 py-8 text-center"
+			data-testid="wrappedEmpty"
+		>
+			<p class="font-medium">No wins saved in this browser yet.</p>
+			<p class="max-w-sm text-sm text-muted-foreground">
+				Solve a daily challenge and come back to see your year.
+			</p>
+			<Button href="/">Play today's challenges</Button>
+		</Card.Content>
+	{:else}
+		{@const s = summary}
+		<Card.Content
+			class="grid min-h-80 content-center justify-items-center gap-3 text-center"
 			aria-live="polite"
 			data-testid="wrappedSlide"
 			data-slide={slide}
 		>
-			{#key slide}
-				<div class="slide grid content-center gap-6 p-6 sm:p-10">
-					{#if slide === 'intro'}
-						<p class="kicker">TF2DLE Wrapped</p>
-						<h1 class="text-5xl font-bold tracking-tight sm:text-7xl">{year}</h1>
-						<p class="max-w-md text-muted-foreground">
-							Let's look back at your daily challenges. Everything here comes from this browser, so
-							it counts all your saved wins, not only this year's.
-						</p>
-					{:else if slide === 'wins'}
-						<p class="kicker">You took down</p>
-						<p class="big">{s.totalWins}</p>
-						<p class="text-lg">
-							daily {s.totalWins === 1 ? 'challenge' : 'challenges'} across {plural(
-								s.modesPlayed,
-								'game mode'
-							)}.
-						</p>
-					{:else if slide === 'favourite' && s.favourite}
-						<p class="kicker">Your favourite mode</p>
-						<p class="text-5xl font-bold sm:text-6xl">{s.favourite.name}</p>
-						<p class="text-muted-foreground">
-							{#if s.modesPlayed === 1}
-								Every one of your {plural(s.favourite.wins, 'win')} so far. There are {s.modes
-									.length - 1} more modes to try.
-							{:else}
-								{percent(s.favourite.wins, s.totalWins)}% of your wins, {plural(
-									s.favourite.wins,
-									'win'
-								)} in total.
-							{/if}
-						</p>
-						<ul class="grid gap-2" aria-label="Wins per game mode">
-							{#each s.modes.toSorted((a, b) => b.wins - a.wins) as mode (mode.mode)}
-								<li class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-sm">
-									<span class="truncate text-muted-foreground">{mode.name}</span>
-									<span class="h-3 rounded-full bg-secondary">
-										<span
-											class="block h-full rounded-full bg-primary"
-											style="width: {(mode.wins / maxWins) * 100}%"
-										></span>
-									</span>
-									<span class="text-right tabular-nums">{mode.wins}</span>
-								</li>
-							{/each}
-						</ul>
-					{:else if slide === 'first-try'}
-						<p class="kicker">Straight to the point</p>
-						<p class="big">{s.firstTryWins}</p>
-						<p class="text-lg">
-							{s.firstTryWins === 1 ? 'time you' : 'times you'} got it on the very first guess.
-						</p>
-						<p class="text-muted-foreground">
-							That's {percent(s.firstTryWins, s.totalWins)}% of all your wins.
-						</p>
-					{:else if slide === 'average'}
-						<p class="kicker">On average you needed</p>
-						<p class="big">{s.averageGuesses?.toFixed(1)}</p>
-						<p class="text-lg">guesses per win.</p>
-						{#if s.bestMode && s.toughestMode && s.bestMode !== s.toughestMode}
-							<p class="text-muted-foreground">
-								Sharpest in <span class="text-foreground">{s.bestMode.name}</span>
-								({s.bestMode.averageGuesses?.toFixed(1)}), toughest in
-								<span class="text-foreground">{s.toughestMode.name}</span>
-								({s.toughestMode.averageGuesses?.toFixed(1)}).
-							</p>
-						{/if}
-						<div class="flex h-28 items-end gap-1" aria-label="Wins by number of guesses">
-							{#each chart as count, i}
-								<div class="grid flex-1 justify-items-center gap-1">
-									<div
-										class="w-full rounded-t-sm bg-primary"
-										style="height: {Math.max((count / maxBucket) * 88, count ? 3 : 0)}px"
-										title="{plural(count, 'win')} in {plural(i + 1, 'guess')}"
-									></div>
-									<span class="text-[10px] text-muted-foreground">{i + 1}</span>
-								</div>
-							{/each}
-						</div>
-					{:else if slide === 'hardest' && s.hardestWin}
-						<p class="kicker">Your longest fight</p>
-						<p class="big">{s.hardestWin.guesses}</p>
-						<p class="text-lg">guesses to crack one {s.hardestWin.mode.name} challenge.</p>
-						<p class="text-muted-foreground">You didn't give up, and it paid off.</p>
-					{:else if slide === 'streak' && s.bestStreak}
-						<p class="kicker">Still going</p>
-						<p class="big">{s.bestStreak.streak}</p>
-						<p class="text-lg">days in a row in {s.bestStreak.mode.name}, and counting.</p>
-						<p class="text-muted-foreground">Don't break it now.</p>
-					{:else if slide === 'class'}
-						<p class="kicker">Your TF2DLE class is</p>
-						<p class="text-6xl font-bold sm:text-7xl">{s.playerClass.name}</p>
-						<p class="text-lg text-muted-foreground">{s.playerClass.tagline}</p>
-					{:else if slide === 'summary'}
-						<p class="kicker">TF2DLE Wrapped {year}</p>
-						<dl class="grid grid-cols-2 gap-3">
-							<div class="stat">
-								<dt>Wins</dt>
-								<dd>{s.totalWins}</dd>
-							</div>
-							<div class="stat">
-								<dt>Favourite mode</dt>
-								<dd>{s.favourite?.name}</dd>
-							</div>
-							<div class="stat">
-								<dt>First-try wins</dt>
-								<dd>{s.firstTryWins}</dd>
-							</div>
-							<div class="stat">
-								<dt>Guesses per win</dt>
-								<dd>{s.averageGuesses?.toFixed(1)}</dd>
-							</div>
-							<div class="stat">
-								<dt>Modes played</dt>
-								<dd>{s.modesPlayed}</dd>
-							</div>
-							<div class="stat">
-								<dt>Class</dt>
-								<dd>{s.playerClass.name}</dd>
-							</div>
-						</dl>
-						<Button onclick={share} class="w-fit" data-testid="shareWrapped">
-							{#if copied}<Check class="mr-2 size-4" /> Copied!{:else}<Share class="mr-2 size-4" />
-								Share your Wrapped{/if}
-						</Button>
-						<p class="text-xs text-muted-foreground">
-							Stats live in this browser only. Clearing your stats in Settings resets them.
-						</p>
+			{#if slide === 'intro'}
+				{@render label(`Wrapped ${data.year}`)}
+				<p class="text-2xl font-semibold">Your year on TF2DLE</p>
+				<p class="max-w-sm text-sm text-muted-foreground">
+					A look back at every win saved in this browser. Wins from other devices aren't included.
+				</p>
+			{:else if slide === 'wins'}
+				{@render label('Challenges solved')}
+				<p class="text-6xl font-semibold tabular-nums">{s.totalWins}</p>
+				<p class="text-muted-foreground">across {plural(s.modesPlayed, 'game mode')}</p>
+			{:else if slide === 'favourite' && s.favourite}
+				{@const Icon = icons[s.favourite.mode]}
+				{@render label('Most solved mode')}
+				<p class="flex items-center gap-3 text-4xl font-semibold">
+					{#if Icon}<Icon class="size-8 text-primary" aria-hidden="true" />{/if}
+					{s.favourite.name}
+				</p>
+				<p class="text-sm text-muted-foreground">
+					{#if s.modesPlayed === 1}
+						All {plural(s.favourite.wins, 'win')} so far. {s.modes.length - 1} more modes to try.
+					{:else}
+						{s.favourite.wins} of your {s.totalWins} wins ({percent(
+							s.favourite.wins,
+							s.totalWins
+						)}%)
 					{/if}
+				</p>
+				<ul class="mt-2 grid w-full max-w-md gap-2" aria-label="Wins per game mode">
+					{#each s.modes.toSorted((a, b) => b.wins - a.wins) as mode (mode.mode)}
+						{@const ModeIcon = icons[mode.mode]}
+						<li class="grid grid-cols-[1.25rem_5rem_1fr_2rem] items-center gap-2 text-sm">
+							{#if ModeIcon}<ModeIcon
+									class="size-4 text-muted-foreground"
+									aria-hidden="true"
+								/>{/if}
+							<span class="truncate text-left text-muted-foreground">{mode.name}</span>
+							<span class="h-5 rounded-sm bg-muted">
+								<span
+									class="block h-full rounded-sm bg-primary"
+									style="width: {(mode.wins / maxWins) * 100}%"
+								></span>
+							</span>
+							<span class="text-right tabular-nums">{mode.wins || ''}</span>
+						</li>
+					{/each}
+				</ul>
+			{:else if slide === 'first-try'}
+				{@render label('Solved on the first guess')}
+				<p class="text-6xl font-semibold tabular-nums">{s.firstTryWins}</p>
+				<p class="text-muted-foreground">
+					{percent(s.firstTryWins, s.totalWins)}% of your wins
+				</p>
+			{:else if slide === 'average'}
+				{@render label('Guesses per win')}
+				<p class="text-6xl font-semibold tabular-nums">{s.averageGuesses?.toFixed(1)}</p>
+				{#if s.bestMode && s.toughestMode}
+					<p class="text-sm text-muted-foreground">
+						Best in <span class="text-foreground">{s.bestMode.name}</span>
+						({s.bestMode.averageGuesses?.toFixed(1)}), hardest in
+						<span class="text-foreground">{s.toughestMode.name}</span>
+						({s.toughestMode.averageGuesses?.toFixed(1)})
+					</p>
+				{/if}
+				<div
+					class="mt-2 flex h-28 w-full max-w-md items-end gap-1"
+					aria-label="Wins by number of guesses"
+				>
+					{#each chart as count, i}
+						<div class="grid flex-1 justify-items-center gap-1">
+							<div class="flex h-24 w-full items-end rounded-sm bg-muted">
+								<div
+									class="w-full rounded-sm bg-primary"
+									style="height: {(count / maxBucket) * 100}%"
+									title="{plural(count, 'win')} in {plural(i + 1, 'guess')}"
+								></div>
+							</div>
+							<span class="text-xs text-muted-foreground">{i + 1}</span>
+						</div>
+					{/each}
 				</div>
-			{/key}
-		</Card.Root>
-
-		<div class="flex items-center justify-between">
+			{:else if slide === 'hardest' && s.hardestWin}
+				{@render label('Longest solve')}
+				<p class="text-6xl font-semibold tabular-nums">{s.hardestWin.guesses}</p>
+				<p class="text-muted-foreground">guesses for one {s.hardestWin.mode.name} challenge</p>
+			{:else if slide === 'streak' && s.bestStreak}
+				{@render label('Current streak')}
+				<p class="flex items-center gap-2 text-6xl font-semibold tabular-nums">
+					<Flame class="size-10 text-primary" aria-hidden="true" />{s.bestStreak.streak}
+				</p>
+				<p class="text-muted-foreground">days in a row in {s.bestStreak.mode.name}</p>
+			{:else if slide === 'class'}
+				{@render label('Your class')}
+				<p class="text-5xl font-semibold">{s.playerClass.name}</p>
+				<p class="max-w-sm text-muted-foreground">{s.playerClass.tagline}</p>
+			{:else if slide === 'summary'}
+				{@render label(`Wrapped ${data.year}`)}
+				<dl class="grid w-full grid-cols-2 gap-2 text-center text-sm sm:grid-cols-3">
+					{#each [['Wins', s.totalWins], ['Most solved', s.favourite?.name], ['First guess', s.firstTryWins], ['Guesses per win', s.averageGuesses?.toFixed(1)], ['Modes played', s.modesPlayed], ['Class', s.playerClass.name]] as [name, value]}
+						<div class="flex flex-col-reverse rounded-md bg-muted/20 p-3">
+							<dt class="text-xs text-muted-foreground">{name}</dt>
+							<dd class="text-lg font-semibold text-foreground">{value}</dd>
+						</div>
+					{/each}
+				</dl>
+				<Button onclick={share} class="w-full" data-testid="shareWrapped">
+					{#if copied}<Check class="mr-2 size-4" /> Copied!{:else}<Share class="mr-2 size-4" />
+						Share your Wrapped{/if}
+				</Button>
+				<p class="text-xs text-muted-foreground">Clearing your stats in Settings resets Wrapped.</p>
+			{/if}
+		</Card.Content>
+		<Card.Footer class="justify-between">
 			<Button variant="ghost" onclick={() => go(-1)} disabled={index === 0}>
 				<ArrowLeft class="mr-2 size-4" /> Back
 			</Button>
-			<span class="text-xs text-muted-foreground tabular-nums">{index + 1} / {slides.length}</span>
 			{#if index < slides.length - 1}
 				<Button onclick={() => go(1)} data-testid="nextSlide">
 					Next <ArrowRight class="ml-2 size-4" />
@@ -278,55 +274,6 @@
 			{:else}
 				<Button variant="ghost" href="/">Back to the games</Button>
 			{/if}
-		</div>
-	</section>
-{/if}
-
-<style>
-	:global(.wrapped-card) {
-		background:
-			radial-gradient(circle at 100% 0%, hsl(var(--primary) / 0.28), transparent 55%),
-			radial-gradient(circle at 0% 100%, hsl(var(--primary) / 0.12), transparent 50%),
-			hsl(var(--card));
-	}
-	.kicker {
-		font-size: 0.75rem;
-		font-weight: 600;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: hsl(var(--primary));
-	}
-	.big {
-		font-size: clamp(4.5rem, 18vw, 8rem);
-		font-weight: 800;
-		line-height: 1;
-		font-variant-numeric: tabular-nums;
-	}
-	.stat {
-		border-radius: 0.75rem;
-		background: hsl(var(--secondary) / 0.5);
-		padding: 0.75rem 1rem;
-	}
-	.stat dt {
-		font-size: 0.75rem;
-		color: hsl(var(--muted-foreground));
-	}
-	.stat dd {
-		font-size: 1.25rem;
-		font-weight: 700;
-	}
-	.slide {
-		animation: slide-in 300ms ease-out;
-	}
-	@keyframes slide-in {
-		from {
-			opacity: 0;
-			transform: translateY(12px);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.slide {
-			animation: none;
-		}
-	}
-</style>
+		</Card.Footer>
+	{/if}
+</Card.Root>
