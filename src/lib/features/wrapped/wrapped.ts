@@ -2,6 +2,18 @@
 // Saved stats have no dates, so every number here is all-time for this browser.
 // See docs/plans/wrapped-history.md for the history log that will make a real yearly Wrapped possible.
 
+/**
+ * Wrapped is only available in December (UTC, like the daily reset). It switches itself
+ * on every December 1st and off on January 1st, with no deploy needed.
+ */
+export function isWrappedSeason(now: Date): boolean {
+	return now.getUTCMonth() === 11;
+}
+
+export function wrappedYear(now: Date): number {
+	return now.getUTCFullYear();
+}
+
 export interface WrappedMode {
 	mode: string;
 	name: string;

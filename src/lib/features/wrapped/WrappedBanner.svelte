@@ -1,38 +1,58 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ArrowRight, Gift } from '@lucide/svelte';
+	import { ArrowRight, Gift, X } from '@lucide/svelte';
 	import { gameModes } from '#lib/features/gamemodes/common/gamemodes.ts';
-	import { buildWrapped } from './wrapped.ts';
+	import { buildWrapped, isWrappedSeason, wrappedYear } from './wrapped.ts';
+
+	// Stores the year it was closed, so the banner comes back next December.
+	const DISMISSED_KEY = 'wrapped_banner_dismissed';
 
 	let year = $state<number | null>(null);
 
-	// Wrapped season is December. Only show it to players with something to wrap up.
+	// Only show it in season, to players with something to wrap up, until they close it.
 	onMount(() => {
 		const now = new Date();
-		if (now.getUTCMonth() !== 11) return;
+		if (!isWrappedSeason(now)) return;
+		if (localStorage.getItem(DISMISSED_KEY) === String(wrappedYear(now))) return;
 		const { totalWins } = buildWrapped(localStorage, gameModes, now.toISOString().slice(0, 10));
-		if (totalWins > 0) year = now.getUTCFullYear();
+		if (totalWins > 0) year = wrappedYear(now);
 	});
+
+	function dismiss() {
+		if (year) localStorage.setItem(DISMISSED_KEY, String(year));
+		year = null;
+	}
 </script>
 
 {#if year}
-	<a
-		href="/wrapped"
+	<div
+		class="relative mb-4 flex items-center rounded-xl border border-primary/30 bg-primary/5 shadow-sm shadow-primary/5"
 		data-testid="wrappedBanner"
-		class="group mb-4 flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-4 transition-colors hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
 	>
-		<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/20 text-primary">
-			<Gift class="size-5" aria-hidden="true" />
-		</span>
-		<span class="grid flex-1 gap-0.5">
-			<span class="font-semibold">Your TF2DLE Wrapped {year} is here</span>
-			<span class="text-sm text-muted-foreground"
-				>See your wins, favourite mode and your class.</span
-			>
-		</span>
-		<ArrowRight
-			class="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none"
-			aria-hidden="true"
-		/>
-	</a>
+		<a
+			href="/wrapped"
+			class="group flex flex-1 items-center gap-3 rounded-xl p-4 pr-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+		>
+			<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+				<Gift class="size-5" aria-hidden="true" />
+			</span>
+			<span class="grid flex-1 gap-0.5">
+				<span class="font-semibold">Your Wrapped {year} is ready</span>
+				<span class="text-sm text-muted-foreground">Look back at your wins this year</span>
+			</span>
+			<ArrowRight
+				class="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none"
+				aria-hidden="true"
+			/>
+		</a>
+		<button
+			type="button"
+			onclick={dismiss}
+			aria-label="Hide the Wrapped banner"
+			data-testid="dismissWrappedBanner"
+			class="mr-2 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+		>
+			<X class="size-4" aria-hidden="true" />
+		</button>
+	</div>
 {/if}
