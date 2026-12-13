@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Remote functions only compile as server code in the Node environment.
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const deps = vi.hoisted(() => ({
@@ -8,7 +10,9 @@ const deps = vi.hoisted(() => ({
 
 vi.mock('$app/server', () => ({
 	getRequestEvent: deps.getRequestEvent,
-	query: (_schema: unknown, callback: unknown) => callback
+	// SvelteKit checks that every export of a .remote.ts file is tagged as a remote function.
+	query: (_schema: unknown, callback: (...args: unknown[]) => unknown) =>
+		Object.assign((...args: unknown[]) => callback(...args), { __: { type: 'query' } })
 }));
 vi.mock('#lib/features/admin-session/controller.server.ts', () => ({
 	requireAdmin: deps.requireAdmin
