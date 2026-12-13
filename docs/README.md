@@ -39,6 +39,8 @@ See [testing](testing.md) for the integration database setup and browser tests, 
 
 See [future game modes](plans/game-mode-ideas.md) for ranked ideas, Wiki sources, and the Who said it? gameplay plan.
 
+See the [Wrapped history plan](plans/wrapped-history.md) for saving a per-day history in local storage so a yearly Wrapped can cover a single year.
+
 See the [use-case-centered refactor plan](plans/use-case-refactor.md) for the proposed architecture, code examples, compatibility requirements, and migration sequence. A [standalone HTML version](plans/use-case-refactor.html) is also available; open it in a browser for a navigable reading view.
 
 Create a branch from `main`, open a pull request, and wait for passing checks and approval before merging.
