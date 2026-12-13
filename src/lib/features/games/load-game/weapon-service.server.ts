@@ -15,7 +15,8 @@ export class LoadWeaponGameService {
 		const daily = await this.deps.repo.findDaily(day);
 		return {
 			current: daily?.hasWon ?? 0,
-			options: this.deps.catalog.map(({ name, image }) => ({ name, thumbnail: image })),
+			// Weapon images on the CDN are named after the weapon; `image` is its Wiki path.
+			options: this.deps.catalog.map(({ name }) => ({ name, thumbnail: name })),
 			day
 		};
 	}

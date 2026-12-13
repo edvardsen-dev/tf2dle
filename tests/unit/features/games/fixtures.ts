@@ -3,7 +3,8 @@ import type { Warpaint } from '#lib/features/games/warpaint/model.server.ts';
 
 export const weapon = (name: string, overrides: Partial<Weapon> = {}): Weapon => ({
 	name,
-	image: `${name}.png`,
+	// Real weapons store their Wiki image path here, never the CDN file name.
+	image: `/w/images/thumb/0/00/Item_icon_${name}.png/100px-Item_icon_${name}.png`,
 	link: '',
 	killIcon: null,
 	releaseDate: 'unknown',
