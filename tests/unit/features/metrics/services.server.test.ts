@@ -102,7 +102,8 @@ it('uses one injected time for month bounds and dashboard aggregation', async ()
 		}
 	]);
 	const findPageRows = vi.fn(async () => [
-		{ date: new Date('2026-10-01Z'), path: '/patch-notes', views: 3 }
+		{ date: new Date('2026-10-01Z'), path: '/patch-notes', views: 3 },
+		{ date: new Date('2026-10-02Z'), path: '/wrapped', views: 2 }
 	]);
 	const now = vi.fn(() => new Date('2026-10-18T23:59:59Z'));
 	const result = await new GetDashboardService({
@@ -118,7 +119,8 @@ it('uses one injected time for month bounds and dashboard aggregation', async ()
 		wins: 1,
 		solveRate: 0.5,
 		averageGuessesToWin: 4,
-		patchNotesViews: 3
+		patchNotesViews: 3,
+		wrappedViews: 2
 	});
 });
 
