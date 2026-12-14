@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	buildWrapped,
-	buildWrappedShareText,
-	isWrappedSeason,
-	wrappedYear
-} from '#lib/features/wrapped/wrapped.ts';
+import { buildWrapped, buildWrappedShareText } from '#lib/features/wrapped/wrapped.ts';
 
 const modes = [
 	{ mode: 'weapon', name: 'Weapon', prefix: 'weapon' },
@@ -132,22 +127,5 @@ describe('buildWrappedShareText', () => {
 				'https://tf2dle.com/wrapped'
 			].join('\n')
 		);
-	});
-});
-
-describe('isWrappedSeason', () => {
-	it.each([
-		['2026-11-30T23:59:59Z', false],
-		['2026-12-01T00:00:00Z', true],
-		['2026-12-31T23:59:59Z', true],
-		['2027-01-01T00:00:00Z', false],
-		['2027-06-15T12:00:00Z', false],
-		['2027-12-01T00:00:00Z', true]
-	])('at %s is %s', (date, expected) => {
-		expect(isWrappedSeason(new Date(date))).toBe(expected);
-	});
-
-	it('uses the UTC year', () => {
-		expect(wrappedYear(new Date('2026-12-31T23:59:59Z'))).toBe(2026);
 	});
 });

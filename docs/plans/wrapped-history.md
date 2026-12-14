@@ -1,6 +1,19 @@
 # Wrapped history
 
-Status: history log implemented (step 1). Wrapped 2027 slides not started.
+Status: implemented. The history log and the yearly Wrapped are both in; Wrapped 2027 opens by itself on December 10th 2027.
+
+## Versions
+
+`src/lib/features/wrapped/season.ts` picks the version by year, with no manual flag:
+
+- 2026: the original Wrapped (`wrapped.ts`, `LegacyWrapped.svelte`), open all of December.
+- 2027 on: the yearly Wrapped (`yearly.ts`, `YearlyWrapped.svelte`), open from December 10th to the end of the year (UTC).
+
+A year with no history shows an empty state; there is no fallback to all-time stats. Once Wrapped 2026 is over, delete `wrapped.ts`, `LegacyWrapped.svelte`, their tests, the legacy branch in `season.ts`, the route and the banner.
+
+## Snapshots
+
+The first time a player opens a year's Wrapped (with data), the summary is saved as `wrapped_snapshot_<year>` and shown from then on, so it doesn't change while they keep playing in December. A year with no data is not saved. "Clear statistics" removes the snapshots too.
 
 ## Why
 
