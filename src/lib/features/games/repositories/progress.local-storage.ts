@@ -26,14 +26,7 @@ export class LocalProgressRepository<G, E extends object> {
 		}
 		const extra = { ...initialExtra };
 		for (const key of Object.keys(this.extraKeys) as Array<keyof E>) extra[key] = read(this.extraKeys[key], initialExtra[key]);
-		return { guesses, stats, lastEvent, streak, history: this.readHistory(), extra };
-	}
-	// A broken history must never block the game, so it falls back to empty instead of throwing.
-	private readHistory(): HistoryEntry[] {
-		try {
-			const parsed: unknown = JSON.parse(this.storage.getItem(`${this.prefix}_history`) ?? '[]');
-			return Array.isArray(parsed) ? parsed.filter(isHistoryEntry).slice(-HISTORY_LIMIT) : [];
-		} catch { return []; }
+		return { guesses, stats, lastEvent, streak, history: readHistory(this.storage, this.prefix), extra };
 	}
 	save(progress: Progress<G, E>, won: boolean) {
 		const write = (key: string, value: unknown) => this.storage.setItem(key, JSON.stringify(value));
@@ -48,6 +41,14 @@ export class LocalProgressRepository<G, E extends object> {
 		this.storage.removeItem(`${this.prefix}_stats`);
 		this.storage.removeItem(`${this.prefix}_history`);
 	}
+}
+
+// A broken history must never block the game, so it falls back to empty instead of throwing.
+export function readHistory(storage: Pick<Storage, 'getItem'>, prefix: string): HistoryEntry[] {
+	try {
+		const parsed: unknown = JSON.parse(storage.getItem(`${prefix}_history`) ?? '[]');
+		return Array.isArray(parsed) ? parsed.filter(isHistoryEntry).slice(-HISTORY_LIMIT) : [];
+	} catch { return []; }
 }
 
 function isHistoryEntry(value: unknown): value is HistoryEntry {

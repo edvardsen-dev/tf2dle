@@ -7,7 +7,7 @@
 		muteUpdateNotifications
 	} from '#lib/features/patchNotes/index.ts';
 	import LogoHat from '#lib/features/theme/components/LogoHat.svelte';
-	import { isWrappedSeason, wrappedYear } from '#lib/features/wrapped/wrapped.ts';
+	import { isWrappedSeason, wrappedYear } from '#lib/features/wrapped/season.ts';
 
 	// Shown all December, and gone on January 1st without a deploy.
 	const now = new Date();

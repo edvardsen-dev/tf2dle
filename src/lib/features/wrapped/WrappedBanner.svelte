@@ -2,7 +2,9 @@
 	import { onMount } from 'svelte';
 	import { ArrowRight, Gift, X } from '@lucide/svelte';
 	import { gameModes } from '#lib/features/gamemodes/common/gamemodes.ts';
-	import { buildWrapped, isWrappedSeason, wrappedYear } from './wrapped.ts';
+	import { buildWrapped } from './wrapped.ts';
+	import { isWrappedSeason, wrappedVersion, wrappedYear } from './season.ts';
+	import { buildYearlyWrapped } from './yearly.ts';
 
 	// Stores the year it was closed, so the banner comes back next December.
 	const DISMISSED_KEY = 'wrapped_banner_dismissed';
@@ -14,8 +16,12 @@
 		const now = new Date();
 		if (!isWrappedSeason(now)) return;
 		if (localStorage.getItem(DISMISSED_KEY) === String(wrappedYear(now))) return;
-		const { totalWins } = buildWrapped(localStorage, gameModes, now.toISOString().slice(0, 10));
-		if (totalWins > 0) year = wrappedYear(now);
+		const current = wrappedYear(now);
+		const hasData =
+			wrappedVersion(current) === 'legacy'
+				? buildWrapped(localStorage, gameModes, now.toISOString().slice(0, 10)).totalWins > 0
+				: buildYearlyWrapped(localStorage, gameModes, current).daysPlayed > 0;
+		if (hasData) year = current;
 	});
 
 	function dismiss() {

@@ -7,6 +7,7 @@
 	import { ClearStatisticsService } from '#lib/features/games/clear-statistics/service.ts';
 	import { LocalProgressRepository } from '#lib/features/games/repositories/progress.local-storage.ts';
 	import { toast } from 'svelte-sonner';
+	import { clearSnapshots } from '#lib/features/wrapped/yearly.ts';
 	import { openSettings } from '#lib/stores/settings.ts';
 	import { gameModes } from '#lib/features/gamemodes/common/gamemodes.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
@@ -20,6 +21,7 @@
 	function clearStat(gamemode: string, prefix: string) {
 		try {
 			new ClearStatisticsService(new LocalProgressRepository(localStorage, prefix, {})).execute();
+			clearSnapshots(localStorage);
 			window.dispatchEvent(new CustomEvent('game-statistics-cleared', { detail: prefix }));
 			resetTarget = null;
 			toast.success(`Stats related to the ${gamemode} game mode have been deleted!`);
@@ -32,6 +34,7 @@
 				new ClearStatisticsService(new LocalProgressRepository(localStorage, gamemode.prefix, {})).execute();
 				window.dispatchEvent(new CustomEvent('game-statistics-cleared', { detail: gamemode.prefix }));
 			});
+			clearSnapshots(localStorage);
 			resetTarget = null;
 			toast.success('All stats have been deleted!');
 		} catch { toast.error('Some statistics could not be cleared. Please try again.'); }
