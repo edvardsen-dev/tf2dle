@@ -1,4 +1,4 @@
-import { emptyProgress, type Progress } from '#lib/features/games/common/progress.ts';
+import { emptyProgress, HISTORY_LIMIT, type HistoryEntry, type Progress } from '#lib/features/games/common/progress.ts';
 
 export type ProgressStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -26,7 +26,14 @@ export class LocalProgressRepository<G, E extends object> {
 		}
 		const extra = { ...initialExtra };
 		for (const key of Object.keys(this.extraKeys) as Array<keyof E>) extra[key] = read(this.extraKeys[key], initialExtra[key]);
-		return { guesses, stats, lastEvent, streak, extra };
+		return { guesses, stats, lastEvent, streak, history: this.readHistory(), extra };
+	}
+	// A broken history must never block the game, so it falls back to empty instead of throwing.
+	private readHistory(): HistoryEntry[] {
+		try {
+			const parsed: unknown = JSON.parse(this.storage.getItem(`${this.prefix}_history`) ?? '[]');
+			return Array.isArray(parsed) ? parsed.filter(isHistoryEntry).slice(-HISTORY_LIMIT) : [];
+		} catch { return []; }
 	}
 	save(progress: Progress<G, E>, won: boolean) {
 		const write = (key: string, value: unknown) => this.storage.setItem(key, JSON.stringify(value));
@@ -35,8 +42,18 @@ export class LocalProgressRepository<G, E extends object> {
 		write(`${this.prefix}_streak`, progress.streak);
 		if (won) write(`${this.prefix}_stats`, progress.stats);
 		write(`${this.prefix}_last_event`, progress.lastEvent);
+		write(`${this.prefix}_history`, progress.history.slice(-HISTORY_LIMIT));
 	}
 	clearStatistics() {
 		this.storage.removeItem(`${this.prefix}_stats`);
+		this.storage.removeItem(`${this.prefix}_history`);
 	}
+}
+
+function isHistoryEntry(value: unknown): value is HistoryEntry {
+	const e = value as HistoryEntry;
+	return typeof e === 'object' && e !== null && e.v === 1 && typeof e.day === 'string' &&
+		Array.isArray(e.guesses) && e.guesses.every(g => typeof g === 'string') && typeof e.won === 'boolean' &&
+		typeof e.firstGuessAt === 'string' && (e.answer === null || typeof e.answer === 'string') &&
+		(e.finishedAt === null || typeof e.finishedAt === 'string');
 }

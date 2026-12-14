@@ -63,7 +63,7 @@ export class GameController<C, R extends GuessResult, G, E extends object> {
 		if (this.active && !this.pending && this.game && this.deps.now() !== this.game.day) await this.refresh();
 	};
 	clearStatistics() {
-		if (this.progress) this.progress = { ...this.progress, stats: [] };
+		if (this.progress) this.progress = { ...this.progress, stats: [], history: [] };
 	}
 	private acceptedWin() { return this.progress?.lastEvent?.event === 'won'; }
 	submit = async (name: string): Promise<boolean> => {
@@ -95,7 +95,7 @@ export class GameController<C, R extends GuessResult, G, E extends object> {
 			}
 			return false;
 		}
-		const next = this.deps.config.record.execute({ ...captured, stats: this.progress?.stats ?? captured.stats }, result, name);
+		const next = this.deps.config.record.execute({ ...captured, stats: this.progress?.stats ?? captured.stats, history: this.progress?.history ?? captured.history }, result, name, day);
 		let storageFailed = false;
 		try { this.deps.repository.save(next, result.correct); }
 		catch { storageFailed = true; }

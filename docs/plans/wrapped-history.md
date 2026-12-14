@@ -1,6 +1,6 @@
 # Wrapped history
 
-Status: planned. Not implemented.
+Status: history log implemented (step 1). Wrapped 2027 slides not started.
 
 ## Why
 
