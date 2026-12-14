@@ -47,6 +47,7 @@ export type DashboardMetrics = {
 		solveRate: number;
 		averageGuessesToWin: number;
 		patchNotesViews: number;
+		wrappedViews: number;
 	};
 	daily: Array<{
 		date: string;
@@ -55,6 +56,7 @@ export type DashboardMetrics = {
 		guesses: number;
 		wins: number;
 		patchNotesViews: number;
+		wrappedViews: number;
 	}>;
 	dailyModes: Array<{
 		date: string;
@@ -133,7 +135,8 @@ export function buildDashboardMetrics(
 			starts: 0,
 			guesses: 0,
 			wins: 0,
-			patchNotesViews: 0
+			patchNotesViews: 0,
+			wrappedViews: 0
 		};
 	});
 	const dailyByDate = new Map(daily.map((day) => [day.date, day]));
@@ -188,14 +191,11 @@ export function buildDashboardMetrics(
 	}
 
 	for (const row of pageRows) {
-		if (row.path !== '/patch-notes') continue;
+		const day = dailyByDate.get(dayjs.utc(row.date).format('YYYY-MM-DD'));
+		if (!day) continue;
 
-		const dateKey = dayjs.utc(row.date).format('YYYY-MM-DD');
-		const day = dailyByDate.get(dateKey);
-
-		if (day) {
-			day.patchNotesViews += row.views;
-		}
+		if (row.path === '/patch-notes') day.patchNotesViews += row.views;
+		else if (row.path === '/wrapped') day.wrappedViews += row.views;
 	}
 
 	const totals = modes.reduce(
@@ -208,6 +208,7 @@ export function buildDashboardMetrics(
 		{ starts: 0, guesses: 0, wins: 0, totalGuessesToWin: 0 }
 	);
 	const patchNotesViews = daily.reduce((total, day) => total + day.patchNotesViews, 0);
+	const wrappedViews = daily.reduce((total, day) => total + day.wrappedViews, 0);
 
 	return {
 		month: selection,
@@ -217,7 +218,8 @@ export function buildDashboardMetrics(
 			wins: totals.wins,
 			solveRate: rate(totals.wins, totals.starts),
 			averageGuessesToWin: average(totals.totalGuessesToWin, totals.wins),
-			patchNotesViews
+			patchNotesViews,
+			wrappedViews
 		},
 		daily,
 		dailyModes,

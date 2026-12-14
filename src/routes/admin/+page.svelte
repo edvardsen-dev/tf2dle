@@ -379,13 +379,14 @@
 		</form>
 	</section>
 
-	<section class="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
+	<section class="grid gap-3 md:grid-cols-4 xl:grid-cols-7">
 		<KpiCard label="Starts" value={formatNumber(metrics.kpis.starts)} />
 		<KpiCard label="Wins" value={formatNumber(metrics.kpis.wins)} />
 		<KpiCard label="Solve rate" value={formatPercent(metrics.kpis.solveRate)} />
 		<KpiCard label="Guesses" value={formatNumber(metrics.kpis.guesses)} />
 		<KpiCard label="Avg guesses" value={formatDecimal(metrics.kpis.averageGuessesToWin)} />
 		<KpiCard label="Patch views" value={formatNumber(metrics.kpis.patchNotesViews)} />
+		<KpiCard label="Wrapped views" value={formatNumber(metrics.kpis.wrappedViews)} />
 	</section>
 
 	<section class="grid gap-6 xl:grid-cols-[1.45fr_1fr]">
@@ -534,7 +535,8 @@
 								<th class="py-2 pr-3 text-right">Starts</th>
 								<th class="py-2 pr-3 text-right">Guesses</th>
 								<th class="py-2 pr-3 text-right">Wins</th>
-								<th class="py-2 text-right">Patch views</th>
+								<th class="py-2 pr-3 text-right">Patch views</th>
+								<th class="py-2 text-right">Wrapped views</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -544,7 +546,8 @@
 									<td class="py-2 pr-3 text-right">{formatNumber(day.starts)}</td>
 									<td class="py-2 pr-3 text-right">{formatNumber(day.guesses)}</td>
 									<td class="py-2 pr-3 text-right">{formatNumber(day.wins)}</td>
-									<td class="py-2 text-right">{formatNumber(day.patchNotesViews)}</td>
+									<td class="py-2 pr-3 text-right">{formatNumber(day.patchNotesViews)}</td>
+									<td class="py-2 text-right">{formatNumber(day.wrappedViews)}</td>
 								</tr>
 							{/each}
 						</tbody>
