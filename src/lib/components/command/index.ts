@@ -1,18 +1,8 @@
 import { goto } from '$app/navigation';
 import { openSettings } from '#lib/stores/settings.ts';
-import {
-	Axe,
-	Gamepad2,
-	GraduationCap,
-	Settings,
-	Map,
-	MessageSquareText,
-	Heart,
-	Home,
-	Scroll,
-	Sparkles,
-	Sword
-} from '@lucide/svelte';
+import { Gamepad2, Gift, Settings, MessageSquareText, Heart, Home, Scroll } from '@lucide/svelte';
+import { modeMetadata } from '#lib/features/games/mode-metadata.ts';
+import { isWrappedSeason, wrappedYear } from '#lib/features/wrapped/season.ts';
 import type { LucideProps } from '@lucide/svelte';
 import type { Component } from 'svelte';
 
@@ -35,7 +25,8 @@ export type CommandOption = {
 	value: string;
 };
 
-export const commandGroups: CommandGroup[] = [
+// Built when the menu opens, so seasonal entries like Wrapped come and go without a reload.
+export const buildCommandGroups = (now: Date): CommandGroup[] => [
 	{
 		title: 'Navigation',
 		commands: [
@@ -49,35 +40,25 @@ export const commandGroups: CommandGroup[] = [
 				label: 'Gamemodes',
 				icon: Gamepad2,
 				keywords: ['Gamemodes', 'Navigation'],
-				options: [
-					{
-						label: 'Weapon',
-						value: 'weapon',
-						icon: Axe
-					},
-					{
-						label: 'Weapon 2',
-						value: 'weapon-2',
-						icon: Sword
-					},
-					{
-						label: 'Map',
-						value: 'map',
-						icon: Map
-					},
-					{
-						label: 'Cosmetic',
-						value: 'cosmetic',
-						icon: GraduationCap
-					},
-					{
-						label: 'Unusual',
-						value: 'unusual',
-						icon: Sparkles
-					}
-				],
+				// Built from the mode list, so new modes show up here automatically.
+				options: Object.entries(modeMetadata).map(([mode, meta]) => ({
+					label: meta.name,
+					value: mode,
+					icon: meta.icon
+				})),
 				action: (gamemode: string) => goto(`/game-modes/${gamemode}`)
 			},
+			// Only listed while Wrapped is open, like the header link.
+			...(isWrappedSeason(now)
+				? [
+						{
+							label: `Wrapped ${wrappedYear(now)}`,
+							icon: Gift,
+							keywords: ['Wrapped', 'Year', 'Stats', 'Navigation'],
+							action: () => goto('/wrapped')
+						}
+					]
+				: []),
 			{
 				label: 'Patch notes',
 				icon: Scroll,
@@ -116,7 +97,7 @@ export const commandGroups: CommandGroup[] = [
 	}
 ];
 
-export const allCommands = commandGroups
+export const allCommands = buildCommandGroups(new Date())
 	.flatMap((group) => group.commands)
 	.flatMap((command) => {
 		let commands = [command.label];
@@ -127,6 +108,7 @@ export const allCommands = commandGroups
 	});
 
 export function findCommand(label: string) {
+	const commandGroups = buildCommandGroups(new Date());
 	let found = null;
 	let i = 0;
 	while (!found && i < commandGroups.length) {

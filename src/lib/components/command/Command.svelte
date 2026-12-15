@@ -3,7 +3,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Command as CommandIcon, Search } from '@lucide/svelte';
-	import { commandGroups, type CommandOption, type CommandType } from './index.ts';
+	import { buildCommandGroups, type CommandOption, type CommandType } from './index.ts';
 	import CommandGroup from './CommandGroup.svelte';
 	import CommandOptions from './CommandOptions.svelte';
 
@@ -16,6 +16,7 @@
 	let open = $state(false);
 	let selectedCommand = $state.raw<CommandType | null>(null);
 	let options = $state.raw<CommandOption[] | null>(null);
+	const commandGroups = $derived(open ? buildCommandGroups(new Date()) : []);
 
 	$effect(() => {
 		if (!open) untrack(reset);
