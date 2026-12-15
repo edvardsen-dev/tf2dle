@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { ArrowLeft, ArrowRight, Check, Flame, Share } from '@lucide/svelte';
+	import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Flame, Share } from '@lucide/svelte';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { gameModes } from '#lib/features/gamemodes/common/gamemodes.ts';
@@ -31,11 +31,15 @@
 	let summary = $state<YearlySummary | null>(null);
 	let index = $state(0);
 	let copied = $state(false);
+	// The label shows whenever the calendar overflows; the edge fades follow the scroll position.
+	let scroll = $state({ overflows: false, left: false, right: false });
+	let hovered = $state<{ day: string; played: number; won: number; x: number; y: number } | null>(null);
 
 	onMount(() => {
 		summary = loadYearlyWrapped(localStorage, gameModes, year, new Date()).summary;
 	});
 
+	const WEEKDAY_LABELS = ['', 'Mon', '', 'Wed', '', 'Fri', ''];
 	const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 	const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 	const TIME_OF_DAY = {
@@ -68,18 +72,34 @@
 			(_, i) => summary?.distribution[i] ?? 0
 		)
 	);
-	// One row per month, one cell per day; empty cells pad the months to the same width.
-	const months = $derived(
-		MONTHS.map((name, month) => {
-			const length = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-			return {
-				name,
-				days: Array.from({ length }, (_, i) => {
-					const day = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
-					return { day, ...(summary?.calendar[day] ?? { played: 0, won: 0 }) };
-				})
-			};
-		})
+	// GitHub-style: one column per week (Sunday first), one row per weekday.
+	// Days outside the year stay null, so the first and last weeks can be partial.
+	const weeks = $derived.by(() => {
+		const start = new Date(Date.UTC(year, 0, 1));
+		start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+		const end = Date.UTC(year + 1, 0, 1);
+		const columns: Array<Array<{ day: string; played: number; won: number } | null>> = [];
+		for (const date = start; date.getTime() < end; ) {
+			const column = [];
+			for (let weekday = 0; weekday < 7; weekday++) {
+				const day = date.toISOString().slice(0, 10);
+				column.push(
+					date.getUTCFullYear() === year
+						? { day, ...(summary?.calendar[day] ?? { played: 0, won: 0 }) }
+						: null
+				);
+				date.setUTCDate(date.getUTCDate() + 1);
+			}
+			columns.push(column);
+		}
+		return columns;
+	});
+	// A month's label sits above the first week that contains its 1st.
+	const monthLabels = $derived(
+		MONTHS.map((name, month) => ({
+			name: name.slice(0, 3),
+			column: weeks.findIndex((week) => week.some((cell) => cell?.day.endsWith(`-${String(month + 1).padStart(2, '0')}-01`)))
+		}))
 	);
 
 	function go(step: number) {
@@ -98,6 +118,35 @@
 
 	function percent(part: number, whole: number) {
 		return whole > 0 ? Math.round((part / whole) * 100) : 0;
+	}
+
+	function describeDay(cell: { played: number; won: number }) {
+		if (cell.played === 0) return 'Not played';
+		const completed = `${cell.won} of ${gameModes.length} challenges completed`;
+		return cell.played > cell.won ? `${completed} (${cell.played} played)` : completed;
+	}
+
+	function formatDay(day: string) {
+		return new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+	}
+
+	function showDay(event: PointerEvent, cell: { day: string; played: number; won: number }) {
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		hovered = { ...cell, x: rect.left + rect.width / 2, y: rect.top };
+	}
+
+	function updateScrollHint(element: HTMLElement) {
+		const max = element.scrollWidth - element.clientWidth;
+		scroll = { overflows: max > 4, left: element.scrollLeft > 4, right: element.scrollLeft < max - 4 };
+	}
+
+	// Re-checks on resize, since the calendar only overflows on narrow screens.
+	function scrollHint(element: HTMLElement) {
+		updateScrollHint(element);
+		if (typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => updateScrollHint(element));
+		observer.observe(element);
+		return () => observer.disconnect();
 	}
 
 	function cellClass(cell: { played: number; won: number }) {
@@ -303,26 +352,87 @@
 				</p>
 			{:else if slide === 'calendar'}
 				{@render label('Your year, day by day')}
-				<div class="grid w-full max-w-md gap-1" aria-label="Modes won per day">
-					{#each months as month (month.name)}
-						<div class="grid grid-cols-[2rem_1fr] items-center gap-1">
-							<span class="text-left text-xs text-muted-foreground">{month.name.slice(0, 3)}</span>
-							<div class="grid grid-cols-[repeat(31,minmax(0,1fr))] gap-px">
-								{#each month.days as cell (cell.day)}
-									<span
-										class="aspect-square rounded-[2px] {cellClass(cell)}"
-										title="{cell.day}: {cell.won} of {cell.played} won"
-									></span>
+				{#snippet cellView(cell: (typeof weeks)[number][number], row: number, column: number)}
+					<span
+						class="aspect-square rounded-[2px] {cell ? `${cellClass(cell)} hover:ring-1 hover:ring-foreground/60` : ''}"
+						style="grid-row: {row}; grid-column: {column};"
+						role={cell ? "img" : undefined}
+						aria-label={cell ? `${cell.day}: ${describeDay(cell)}` : undefined}
+						onpointerenter={cell ? (event) => showDay(event, cell) : undefined}
+						onpointerleave={() => (hovered = null)}
+					></span>
+				{/snippet}
+				<!-- Weeks run left to right, like GitHub. Phones keep the tiles readable and scroll sideways.
+				     The weekday labels sit outside the scroller, so the overscroll bounce never slides tiles past them. -->
+				<div
+					class="flex w-full min-w-0 gap-[2px] text-[10px] leading-none text-muted-foreground"
+					aria-label="Modes won per day"
+				>
+					<div class="grid w-7 shrink-0 grid-rows-[0.875rem_repeat(7,minmax(0,1fr))] gap-[2px] pb-1" aria-hidden="true">
+						<span></span>
+						{#each WEEKDAY_LABELS as weekday}
+							<span class="flex items-center text-left">{weekday}</span>
+						{/each}
+					</div>
+					<div class="relative min-w-0 flex-1">
+						<div
+							class="w-full overflow-x-auto pb-1"
+							data-testid="calendarScroll"
+							{@attach scrollHint}
+							onscroll={(event) => updateScrollHint(event.currentTarget)}
+						>
+							<div
+								class="grid w-max gap-[2px] [--cell:1.625rem] sm:w-full sm:[--cell:minmax(0,1fr)]"
+								style="grid-template-columns: repeat({weeks.length}, var(--cell)); grid-template-rows: 0.875rem;"
+							>
+								{#each monthLabels as label (label.name)}
+									<span class="text-left" style="grid-row: 1; grid-column: {label.column + 1} / span 4;">
+										{label.name}
+									</span>
+								{/each}
+								{#each weeks as week, column}
+									{#each week as cell, row}
+										{@render cellView(cell, row + 2, column + 1)}
+									{/each}
 								{/each}
 							</div>
 						</div>
-					{/each}
+						{#if scroll.left}
+							<div
+								class="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-card to-transparent"
+								aria-hidden="true"
+							></div>
+						{/if}
+						{#if scroll.right}
+							<div
+								class="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-card to-transparent"
+								aria-hidden="true"
+							></div>
+						{/if}
+					</div>
 				</div>
+				{#if scroll.overflows}
+					<p class="flex items-center gap-1 text-xs text-muted-foreground" data-testid="scrollHint">
+						<ChevronLeft class="size-3" aria-hidden="true" /> Scroll to see more
+						<ChevronRight class="size-3" aria-hidden="true" />
+					</p>
+				{/if}
+				{#if hovered}
+					<div
+						role="tooltip"
+						data-testid="calendarTooltip"
+						class="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full rounded-md border bg-popover px-2.5 py-1.5 text-left text-xs text-popover-foreground shadow-md"
+						style="left: {hovered.x}px; top: {hovered.y - 6}px;"
+					>
+						<p class="font-medium">{formatDay(hovered.day)}</p>
+						<p class="text-muted-foreground">{describeDay(hovered)}</p>
+					</div>
+				{/if}
 				<p class="text-sm text-muted-foreground">
 					{#if s.perfectDays > 0}
 						{plural(s.perfectDays, 'perfect day')} with every mode won
 					{:else}
-						Darker days mean more modes won
+						Brighter days mean more challenges completed
 					{/if}
 				</p>
 			{:else if slide === 'class'}
