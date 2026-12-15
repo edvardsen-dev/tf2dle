@@ -29,3 +29,33 @@ it('walks through the slides and freezes the first view', async () => {
 	expect(getByTestId('wrappedSlide').textContent).toContain('2');
 	expect(localStorage.getItem('wrapped_snapshot_2027')).not.toBeNull();
 });
+
+it('shows how many challenges were completed when hovering a calendar day', async () => {
+	localStorage.setItem('weapon_history', JSON.stringify([won('2027-03-01', ['Bat'])]));
+	localStorage.setItem('map_history', JSON.stringify([{ ...won('2027-03-01', ['Dustbowl']), won: false, answer: null, finishedAt: null }]));
+	const { findByTestId, getByTestId, getAllByLabelText } = render(YearlyWrapped, { year: 2027 });
+	await findByTestId('wrappedSlide');
+	while (getByTestId('wrappedSlide').dataset.slide !== 'calendar') await fireEvent.click(getByTestId('nextSlide'));
+	const [day] = getAllByLabelText(/^2027-03-01:/);
+	await fireEvent.pointerEnter(day);
+	expect(getByTestId('calendarTooltip').textContent).toContain('1 of 6 challenges completed (2 played)');
+	await fireEvent.pointerLeave(day);
+	expect(() => getByTestId('calendarTooltip')).toThrow();
+});
+
+it('keeps the scroll hint while the calendar overflows, even at the end', async () => {
+	localStorage.setItem('weapon_history', JSON.stringify([won('2027-03-01', ['Bat'])]));
+	const { findByTestId, getByTestId, queryByTestId } = render(YearlyWrapped, { year: 2027 });
+	await findByTestId('wrappedSlide');
+	while (getByTestId('wrappedSlide').dataset.slide !== 'calendar') await fireEvent.click(getByTestId('nextSlide'));
+	const scroller = getByTestId('calendarScroll');
+	Object.defineProperties(scroller, { clientWidth: { value: 300 }, scrollWidth: { value: 900, writable: true }, scrollLeft: { value: 0, writable: true } });
+	await fireEvent.scroll(scroller);
+	expect(queryByTestId('scrollHint')).not.toBeNull();
+	scroller.scrollLeft = 600;
+	await fireEvent.scroll(scroller);
+	expect(queryByTestId('scrollHint')).not.toBeNull();
+	(scroller as { scrollWidth: number }).scrollWidth = 300;
+	await fireEvent.scroll(scroller);
+	expect(queryByTestId('scrollHint')).toBeNull();
+});
