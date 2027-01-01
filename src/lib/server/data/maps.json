@@ -2113,5 +2113,50 @@
             "King of the Hill"
         ],
         "releaseDate": "2026-10-01"
+    },
+    {
+        "name": "Fjord",
+        "thumbnail": "16567497205895138617",
+        "image": "16567497205895138617",
+        "gameModes": [
+            "King of the Hill"
+        ],
+        "releaseDate": "2026-12-08"
+    },
+    {
+        "name": "Outpost",
+        "thumbnail": "3094435241787616869",
+        "image": "3094435241787616869",
+        "gameModes": [
+            "Attack/Defend"
+        ],
+        "releaseDate": "2026-12-08"
+    },
+    {
+        "name": "Permafrost",
+        "thumbnail": "4067187150756630723",
+        "image": "4067187150756630723",
+        "gameModes": [
+            "Payload"
+        ],
+        "releaseDate": "2026-12-08"
+    },
+    {
+        "name": "Sawtooth",
+        "thumbnail": "5073502669828690725",
+        "image": "5073502669828690725",
+        "gameModes": [
+            "Payload"
+        ],
+        "releaseDate": "2026-12-08"
+    },
+    {
+        "name": "Snowbank",
+        "thumbnail": "13896962187297685454",
+        "image": "13896962187297685454",
+        "gameModes": [
+            "King of the Hill"
+        ],
+        "releaseDate": "2026-12-08"
     }
 ]

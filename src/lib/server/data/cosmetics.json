@@ -11266,5 +11266,149 @@
 		"image": "3229835320135275043",
 		"usedBy": "Demoman",
 		"releaseDate": "2026-10-01"
+	},
+	{
+		"name": "Frogmann's Fittings",
+		"image": "14489070189093795175",
+		"usedBy": "Pyro",
+		"releaseDate": "2025-07-24"
+	},
+	{
+		"name": "Bomber Commander",
+		"image": "4263015719986867417",
+		"usedBy": "Soldier",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Boston Blitz Kit",
+		"image": "2101446386765484789",
+		"usedBy": "Scout",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Butcher",
+		"image": "15591100513546772924",
+		"usedBy": "Medic",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Captain Kringle",
+		"image": "15486776510380636124",
+		"usedBy": "All class",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Chimney Kickers",
+		"image": "623459031975128823",
+		"usedBy": "All class",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Enginear Warmers",
+		"image": "15215494351773338760",
+		"usedBy": "Engineer",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Frostbiters",
+		"image": "6688926678044093218",
+		"usedBy": "Pyro",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Frosty Frontliner",
+		"image": "13694472642948892450",
+		"usedBy": "Sniper",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Gridiron Gunner",
+		"image": "4128574531680171654",
+		"usedBy": "Scout",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Heartburn",
+		"image": "14042323293389608212",
+		"usedBy": "Pyro",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Jolly Jacket",
+		"image": "5285982067059215299",
+		"usedBy": "All class",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Knight's Oath",
+		"image": "8185503069142115736",
+		"usedBy": "Demoman",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Level Two Insulation",
+		"image": "17981835550957758983",
+		"usedBy": "Engineer",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Lumberslacks",
+		"image": "12878051827245109069",
+		"usedBy": "Heavy",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Nimble Runagate",
+		"image": "13859636148322439357",
+		"usedBy": "Spy",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Patriots Legacy",
+		"image": "9867634691575529297",
+		"usedBy": "Soldier",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Permafrost Parka",
+		"image": "4704416148295766404",
+		"usedBy": "Sniper",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Quack's Rags",
+		"image": "6848215587345741750",
+		"usedBy": "Medic",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Snitch's Stitches",
+		"image": "3619751918253395540",
+		"usedBy": "Spy",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Snowstorm Scorcher",
+		"image": "10825395951730139209",
+		"usedBy": "Pyro",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Super Baller",
+		"image": "18161017625218564821",
+		"usedBy": "Scout",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Tundra Trousers",
+		"image": "14940404338818526298",
+		"usedBy": "Sniper",
+		"releaseDate": "2026-12-08"
+	},
+	{
+		"name": "Woodsman",
+		"image": "2611262581397947593",
+		"usedBy": "Heavy",
+		"releaseDate": "2026-12-08"
 	}
 ]
